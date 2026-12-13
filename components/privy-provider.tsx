@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect } from "react";
 import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { WagmiProvider } from "@privy-io/wagmi";
+import { WagmiProvider as PlainWagmiProvider } from "wagmi";
 import { base } from "viem/chains";
 import { config } from "@/lib/wagmi";
 import { supabase } from "@/lib/supabase/client";
@@ -71,7 +72,7 @@ export function PrivyWagmiProvider({ children }: { children: React.ReactNode }) 
   const clientId = process.env.NEXT_PUBLIC_PRIVY_CLIENT_ID?.trim();
 
   if (!appId) {
-    return <WagmiProvider config={config}>{children}</WagmiProvider>;
+    return <PlainWagmiProvider config={config}>{children}</PlainWagmiProvider>;
   }
 
   return (
