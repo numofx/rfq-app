@@ -1,4 +1,4 @@
-import { createPublicClient, getAddress, http, parseAbiItem } from "viem";
+import { createPublicClient, getAddress, http } from "viem";
 import { base } from "viem/chains";
 
 /**
@@ -27,10 +27,6 @@ export const SUBACCOUNT_EVENT_FLOOR_BLOCK = 48_833_365n;
 /** The public endpoint throttles hard, so a deployment sets NEXT_PUBLIC_BASE_RPC_URL to a keyed one. */
 const DEFAULT_BASE_RPC_URL = "https://mainnet.base.org";
 
-export const depositedSubAccountEvent = parseAbiItem(
-  "event DepositedSubAccount(uint indexed accountId, address indexed owner)"
-);
-
 export function getAppChain() {
   return base;
 }
@@ -48,17 +44,6 @@ export function createBasePublicClient() {
     chain: base,
     transport: http(process.env.NEXT_PUBLIC_BASE_RPC_URL?.trim() || DEFAULT_BASE_RPC_URL),
   });
-}
-
-/** Blocks per `eth_getLogs` call. The public RPC takes 2,000; a keyed Alchemy endpoint takes 1,000,000. */
-export function getLogQueryBlockRange() {
-  const configured = process.env.NEXT_PUBLIC_LOG_QUERY_BLOCK_RANGE?.trim();
-  try {
-    const parsed = configured ? BigInt(configured) : 0n;
-    return parsed > 0n ? parsed : 2000n;
-  } catch {
-    return 2000n;
-  }
 }
 
 /** The trading app, where a trading account is opened and funded until command has deposits. */

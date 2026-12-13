@@ -1,6 +1,6 @@
 import { encodeAbiParameters, getAddress } from "viem";
 import { BOOK_TAKE_MODULE_ADDRESS, getAppChain, getMatchingAddress } from "@/lib/venue/config";
-import { createOrderNonce } from "@/lib/venue/order-envelope";
+import { createActionNonce } from "@/lib/venue/nonce";
 
 /**
  * A take on the venue's onchain book for an account Matching holds, as trading-app's lib/book-take-submission.ts
@@ -101,7 +101,7 @@ export function buildBookTake({
     255,
     reduceOnly,
   ]);
-  const nonce = createOrderNonce();
+  const nonce = createActionNonce();
   const expiry = BigInt(nowSeconds + SIGNATURE_LIFETIME_SECONDS);
   const takeModule = getAddress(BOOK_TAKE_MODULE_ADDRESS);
   return {

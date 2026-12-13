@@ -8,7 +8,7 @@ import {
   getAppChain,
   getMatchingAddress,
 } from "@/lib/venue/config";
-import { createOrderNonce } from "@/lib/venue/order-envelope";
+import { createActionNonce } from "@/lib/venue/nonce";
 
 /** The venue's DepositModule on Base: it pulls the tokens and credits the trading account. */
 const DEPOSIT_MODULE_ADDRESS = "0x6540f8d9Eb599b045C05E45cb6a5B1730a806658";
@@ -182,7 +182,7 @@ async function submitDeposit({
     [amount, getAddress(asset), TRADING_MANAGER_ADDRESS]
   );
   const account = subaccountId ?? "0";
-  const nonce = createOrderNonce();
+  const nonce = createActionNonce();
   const typedData = {
     domain: { name: "Matching", version: "1.0", chainId: chain.id, verifyingContract: getMatchingAddress() },
     types: {

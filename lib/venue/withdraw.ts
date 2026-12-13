@@ -3,7 +3,7 @@
 import type { ConnectedWallet } from "@privy-io/react-auth";
 import { createWalletClient, custom, encodeAbiParameters, getAddress } from "viem";
 import { CNGN_ASSET, USDC_CASH_ASSET, getAppChain, getMatchingAddress } from "@/lib/venue/config";
-import { createOrderNonce } from "@/lib/venue/order-envelope";
+import { createActionNonce } from "@/lib/venue/nonce";
 
 /** The venue's WithdrawalModule on Base. It pays the tokens to the account's owner, never anyone else. */
 const WITHDRAWAL_MODULE_ADDRESS = "0x0a10AE2f5D2482cE1e43bC309D430B8861C2b5aB";
@@ -98,7 +98,7 @@ export async function withdraw({
   const walletClient = createWalletClient({ chain, transport: custom(await wallet.getEthereumProvider()) });
 
   const owner = getAddress(wallet.address);
-  const nonce = createOrderNonce();
+  const nonce = createActionNonce();
   const expiry = BigInt(Math.floor(Date.now() / 1000) + WITHDRAWAL_SIGNATURE_LIFETIME_SECONDS);
   const data = encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [WITHDRAWAL_ASSETS[currency], amountUnits]);
 
