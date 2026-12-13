@@ -1,25 +1,14 @@
 import { NextResponse } from "next/server";
-import type { BookLevel, ForwardBook } from "@/lib/forward-quote";
+import type { ForwardBook } from "@/lib/forward-quote";
+import { type BookDepth, depthToLevels } from "@/lib/venue/book-depth";
+import { FUTURE_SYMBOL } from "@/lib/venue/market";
 
 export const dynamic = "force-dynamic";
 
 // The markets service sends no CORS headers, so the browser reads it through here.
 const MARKETS_API_URL = process.env.MARKETS_API_URL || "https://api.numofx.com";
-const MARKET = "cNGN-30NOV26";
+const MARKET = FUTURE_SYMBOL;
 const TIMEOUT_MS = 4000;
-// amount_scale is what one unit of size is signed as, out of 1e18 a contract.
-const CONTRACT_SCALE = 1e18;
-
-interface BookOrder {
-  limit_price: string;
-  desired_amount: string;
-  filled_amount?: string;
-}
-
-interface BookResponse {
-  bids: BookOrder[];
-  asks: BookOrder[];
-}
 
 interface MarketListing {
   market: string;
@@ -43,39 +32,31 @@ async function fetchJson<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-/** What can fill: orders with size left, at a price inside the band the chain accepts. */
-function toLevels(orders: BookOrder[], listing: MarketListing, cngnPerUnit: number): BookLevel[] {
-  const low = Number(listing.fill_band_low ?? 0);
-  const high = Number(listing.fill_band_high ?? Infinity);
-  return orders
-    .map((order) => ({
-      price: Number(order.limit_price),
-      size: (Number(order.desired_amount) - Number(order.filled_amount ?? 0)) * cngnPerUnit,
-    }))
-    .filter(({ price, size }) => price > 0 && size > 0 && price >= low && price <= high);
-}
-
 export async function GET() {
   try {
-    const [book, listings] = await Promise.all([
-      fetchJson<BookResponse>(`/book?symbol=${MARKET}`),
+    const [depth, listings] = await Promise.all([
+      fetchJson<BookDepth>(`/book-depth?symbol=${MARKET}`),
       fetchJson<MarketListing[]>("/markets"),
     ]);
 
     const listing = listings.find(({ market }) => market === MARKET);
     const indexPrice = Number(listing?.future?.index_price);
-    const cngnPerUnit = (Number(listing?.contract_multiplier) * Number(listing?.amount_scale)) / CONTRACT_SCALE;
+    const contractSize = Number(listing?.contract_multiplier);
     const takerFeeBps = listing?.taker_fee_bps;
     const expiresAt = listing?.expiry_timestamp;
 
     // A quote missing any of these would understate the cost, so there is no quote at all.
-    if (!listing || !(indexPrice > 0) || !(cngnPerUnit > 0) || typeof takerFeeBps !== "number" || !expiresAt) {
+    if (!listing || !(indexPrice > 0) || !(contractSize > 0) || typeof takerFeeBps !== "number" || !expiresAt) {
       throw new Error(`${MARKET} is missing from /markets or incomplete`);
     }
 
-    const bids = toLevels(book.bids, listing, cngnPerUnit).sort((a, b) => b.price - a.price);
-    const asks = toLevels(book.asks, listing, cngnPerUnit).sort((a, b) => a.price - b.price);
-    const isOpen = listing.future?.trading_open === true && listing.future?.band_status === "ok";
+    const low = Number(listing.fill_band_low ?? 0);
+    const high = Number(listing.fill_band_high ?? 0);
+    const band = low > 0 && high > low ? { low, high } : null;
+    // Sizes in cNGN; what the onchain book fills now, cut at the band the chain accepts.
+    const bids = depthToLevels(depth.bids, contractSize, band);
+    const asks = depthToLevels(depth.asks, contractSize, band);
+    const isOpen = band !== null && listing.future?.trading_open === true && listing.future?.band_status === "ok";
     const isCrossed = bids.length > 0 && asks.length > 0 && bids[0].price >= asks[0].price;
     const isQuotable = isOpen && !isCrossed;
 

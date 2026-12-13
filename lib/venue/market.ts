@@ -1,34 +1,30 @@
 import type { BookLevel } from "@/lib/forward-quote";
 
-/** The two markets command trades. */
-export const SPOT_SYMBOL = "cNGN-USDC";
-export const FUTURE_SYMBOL = "cNGN-30NOV26";
-export type VenueSymbol = typeof SPOT_SYMBOL | typeof FUTURE_SYMBOL;
+/** The series command trades: the cNGN future, on its onchain book. */
+export const FUTURE_SYMBOL = "cNGN-31DEC26";
+export type VenueSymbol = typeof FUTURE_SYMBOL;
 
 /**
- * What placing an order on a market needs, from `/markets` and `/book`. Prices are USDC per cNGN.
- * Book sizes are in venue units: whole cNGN on spot, 1,000 cNGN of notional on the future.
+ * What a take on the series' onchain book needs, from `/markets` and `/book-depth`. Prices are USDC per cNGN.
+ * Book sizes are in venue units: 1,000 cNGN of notional, a thousandth of a contract.
  */
 export interface VenueMarket {
   symbol: VenueSymbol;
-  assetAddress: `0x${string}`;
-  subId: string;
-  tradeModuleAddress: `0x${string}`;
-  managerAddress: `0x${string}`;
-  /** The USDC cash asset margin and spot settle in. */
-  cashAddress: `0x${string}`;
-  /** What one venue unit is signed as, out of 1e18 a contract or token. */
+  /** The series' OnchainBook and its market there. */
+  book: `0x${string}`;
+  marketId: number;
+  /** What one venue unit is signed as, out of 1e18 a contract. */
   amountScale: string;
   /** cNGN in one venue unit. */
   unitCngn: number;
+  /** cNGN in one contract, which the fee bound is computed per. */
+  contractSize: number;
   takerFeeBps: number;
-  /** Futures only: the band the venue and chain accept fills inside. */
-  fillBand: { low: number; high: number } | null;
-  /** Futures only: cNGN in one contract, which the fee ceiling is signed per. */
-  contractSize: number | null;
-  /** Unix seconds after which the venue takes no orders; null on spot. */
-  lastTradeTime: number | null;
-  /** False when the venue is not matching the market, or its band cannot be read. */
+  /** The band the chain accepts fills inside. */
+  fillBand: { low: number; high: number };
+  /** Unix seconds after which the book takes no orders. */
+  lastTradeTime: number;
+  /** False when the series is not trading, or its band cannot be read. */
   isOpen: boolean;
   /** Sizes in venue units, best price first. Empty when the book is crossed or closed. */
   bids: BookLevel[];
@@ -54,23 +50,6 @@ export function averageFillPrice(levels: BookLevel[], units: number) {
     cost += taken * level.price;
     remaining -= taken;
     if (remaining <= 1e-9) return cost / units;
-  }
-  return null;
-}
-
-/**
- * How many whole venue units `usdc` buys off the asks, after the taker fee, or null when the book
- * runs out first: a smaller order than the amount asked for is not what the user agreed to.
- */
-export function unitsForUsdc(asks: BookLevel[], usdc: number, unitCngn: number, feeRate: number) {
-  let budget = usdc / (1 + feeRate);
-  let units = 0;
-  for (const level of asks) {
-    const unitCost = level.price * unitCngn;
-    const affordable = Math.min(level.size, Math.floor(budget / unitCost + 1e-9));
-    units += affordable;
-    budget -= affordable * unitCost;
-    if (affordable < level.size) return units;
   }
   return null;
 }

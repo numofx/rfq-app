@@ -8,6 +8,9 @@ import { base } from "viem/chains";
 const MATCHING_ADDRESS = "0x9E90A9cD13d859Bd6a08168082FB1F6F7405F191";
 const SUBACCOUNTS_ADDRESS = "0x7019244e25fa416e6ca2ed2f3ca25277aef72843";
 
+/** BookTakeModule: a wallet-signed take on the onchain book for an account Matching holds (trading-app bookTakeModule). */
+export const BOOK_TAKE_MODULE_ADDRESS = "0x1D1FcAa8C1677dF51dda4F26bc391B91b98dEBE3";
+
 /**
  * The manager spot and the cNGN future both settle under (/markets margin_manager_address). A
  * wallet's trading account is its subaccount under this manager.

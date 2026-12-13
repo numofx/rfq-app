@@ -13,7 +13,7 @@ const balanceAdjusted = parseAbiItem(
 );
 const TRANSFER_TOPIC = toEventSelector(parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)"));
 
-/** The cNGN-30NOV26 future's asset, whose ledger balance is the position in whole contracts (1e18 each). */
+/** The cNGN FutureAsset (every series), whose ledger balance is the position in whole contracts (1e18 each). */
 const CNGN_FUTURE_ASSET = "0xcacee66ad41fd1472a47d7d5fe372ffbfac9aa75";
 const CNGN_PER_FUTURE_CONTRACT = 1_000_000;
 

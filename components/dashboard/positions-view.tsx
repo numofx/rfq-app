@@ -8,7 +8,7 @@ import { PANEL_CARD, PANEL_TRAY } from "@/components/dashboard/panel-styles";
 import { accountHoldings, canTrade, WithTradeSession, type TradeSession } from "@/components/dashboard/trade-session";
 import { usePositions, useVenueMarket } from "@/lib/hooks/useTrading";
 import { FUTURE_SYMBOL } from "@/lib/venue/market";
-import { isFullyFilled, placeOrder, planClose } from "@/lib/venue/place-order";
+import { placeOrder, planClose } from "@/lib/venue/place-order";
 import {
   collateralHealth,
   liquidationPrice,
@@ -207,11 +207,10 @@ function PositionRow({ position, health, session }: { position: FuturePosition; 
     setIsClosing(true);
     setMessage(null);
     try {
-      const order = await placeOrder({ market, plan, subaccountId: session.subaccountId, wallet: session.wallet });
-      const filled = Number(order.outcome?.filled_amount ?? "0") * market.unitCngn;
-      if (isFullyFilled(order.outcome, order.units)) setMessage({ tone: "neutral", text: "Closed." });
-      else if (filled > 0) setMessage({ tone: "neutral", text: `Closed ${ngn(filled)}. The rest lapses in 2 minutes if it doesn't fill.` });
-      else setMessage({ tone: "error", text: "The close didn't fill. Nothing changed. Try again." });
+      const { outcome } = await placeOrder({ market, plan, subaccountId: session.subaccountId, wallet: session.wallet });
+      if (outcome.kind === "filled") setMessage({ tone: "neutral", text: "Closed." });
+      else if (outcome.kind === "pending") setMessage({ tone: "neutral", text: "Submitted. Waiting for it to settle on chain." });
+      else setMessage({ tone: "error", text: outcome.reason });
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? error.message : "The close could not be placed." });
     } finally {

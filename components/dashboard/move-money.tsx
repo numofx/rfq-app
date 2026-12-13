@@ -25,15 +25,14 @@ import { ExchangeStopped, MIN_DEPOSIT, runExchange, type ExchangeResume, type Se
 import { loadResume, resumeHolding, saveResume } from "@/lib/venue/exchange-resume";
 import { EXCHANGE_TOKENS, fetchZeroExQuote } from "@/lib/zeroex";
 import { useWalletTokens, WALLET_DUST } from "@/lib/hooks/useWalletTokens";
-import { isFullyFilled, placeOrder, planOrder, type OrderPlan, type PlacedOrder } from "@/lib/venue/place-order";
+import { placeOrder, planOrder, type OrderPlan, type PlacedOrder } from "@/lib/venue/place-order";
 import { cn } from "@/lib/utils";
 
 /**
- * The months a rate can be locked until, as the Lock rate dialog lists them. Only `expiresAt` entries have a listed
- * book (cNGN-30NOV26, at 14:00 UTC); the rest show greyed out until their series is listed and wired up.
+ * The months a rate can be locked until, as the Lock rate dialog lists them. Only LISTED_EXPIRY has a listed book
+ * (cNGN-31DEC26, at 14:00 UTC); the rest show greyed out until their series is listed and wired up.
  */
 const LOCK_EXPIRIES: { month: string; date: string; expiresAt: number }[] = [
-  { month: "Nov", date: "Nov 30", expiresAt: Date.UTC(2026, 10, 30, 14) / 1000 },
   { month: "Dec", date: "Dec 31", expiresAt: Date.UTC(2026, 11, 31, 14) / 1000 },
   { month: "Jan", date: "Jan 31", expiresAt: Date.UTC(2027, 0, 31, 14) / 1000 },
   { month: "Feb", date: "Feb 28", expiresAt: Date.UTC(2027, 1, 28, 14) / 1000 },
@@ -41,7 +40,7 @@ const LOCK_EXPIRIES: { month: string; date: string; expiresAt: number }[] = [
   { month: "Jun", date: "Jun 30", expiresAt: Date.UTC(2027, 5, 30, 14) / 1000 },
 ];
 /** The one expiry the app trades: FUTURE_SYMBOL. */
-const LISTED_EXPIRY = "Nov";
+const LISTED_EXPIRY = "Dec";
 
 type Currency = "USDC" | "cNGN";
 type Account = (typeof ACCOUNTS)[number];
@@ -79,19 +78,10 @@ function balanceOf(session: TradeSession | null, currency: Currency) {
 
 /** What the venue reported for a placed order, in words. */
 function describeOutcome(order: PlacedOrder, market: VenueMarket, filledText: (cngn: number) => string): Status {
-  const filledUnits = Number(order.outcome?.filled_amount ?? "0");
-  const status = order.outcome?.status;
-  if (status === "filled") return { tone: "neutral", text: filledText(order.units * market.unitCngn) };
-  if (filledUnits > 0) {
-    return {
-      tone: "neutral",
-      text: `${filledText(filledUnits * market.unitCngn)} The rest lapses in 2 minutes if it doesn't fill.`,
-    };
-  }
-  if (status === "expired" || status === "cancelled") {
-    return { tone: "error", text: "Nothing filled: the price moved before the order matched. Try again." };
-  }
-  return { tone: "neutral", text: "Order placed. It lapses in 2 minutes if the book doesn't fill it." };
+  const { outcome } = order;
+  if (outcome.kind === "filled") return { tone: "neutral", text: filledText(order.units * market.unitCngn) };
+  if (outcome.kind === "pending") return { tone: "neutral", text: "Submitted. Waiting for it to settle on chain." };
+  return { tone: "error", text: outcome.reason };
 }
 
 function RateCardRow({ label, hint, value }: { label: string; hint?: string; value: string }) {
@@ -219,7 +209,7 @@ function useOrderSubmission(session: TradeSession | null) {
     setIsConfirmed(false);
     try {
       const order = await placeOrder({ market, plan, subaccountId: session.subaccountId, wallet: session.wallet });
-      if (isFullyFilled(order.outcome, order.units)) {
+      if (order.outcome.kind === "filled") {
         setIsConfirmed(true);
       } else {
         setStatus(describeOutcome(order, market, filledText));
@@ -242,7 +232,7 @@ function useOrderSubmission(session: TradeSession | null) {
   return { isConfirmed, isSubmitting, status, reset, submit };
 }
 
-/** Locks a forward rate: a market order on the cNGN-30NOV26 future. Mounted only while open. */
+/** Locks a forward rate: a take on the cNGN future's onchain book. Mounted only while open. */
 function LockRateForm({
   session,
   accountCode,
