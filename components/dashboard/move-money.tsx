@@ -258,11 +258,15 @@ function LockRateForm({
   const isLive = expiry !== null && isOpen(expiry);
   const reference = book && isLive ? quoteForward(book, 0, accountCode, nowMs) : null;
   const quote = book && isLive && value > 0 ? quoteForward(book, value, accountCode, nowMs) : null;
-  const rate = (quote ?? reference)?.rate ?? null;
-  const position = quote?.position ?? null;
   const available = balanceOf(session, accountCode);
 
   const plan = market && isLive && value > 0 ? planOrder(market, accountCode, value) : null;
+  // The order itself, in whole venue units, so the rows show what the button places and not the amount as typed.
+  const order = plan !== null && typeof plan !== "string" ? plan : null;
+  const isBuying = accountCode === "USDC";
+  // USD after the fee: what a buy costs, or what a sell comes to.
+  const orderUsdc = order ? order.notionalUsdc + (isBuying ? order.feeUsdc : -order.feeUsdc) : null;
+  const rate = order && orderUsdc ? order.cngn / orderUsdc : ((quote ?? reference)?.rate ?? null);
   const surplus = session?.balances?.imSurplusUsd ?? null;
   const marginNeeded = plan && typeof plan !== "string" ? (plan.marginUsdc ?? 0) + plan.feeUsdc : null;
   const isShortOfMargin = marginNeeded !== null && surplus !== null && marginNeeded > surplus && !isConfirmed;
@@ -373,19 +377,19 @@ function LockRateForm({
 
       <dl className="mt-5 space-y-2.5 px-5 text-[14px]">
         <SwapDetailRow
-          label="Rate"
+          label="Rate (after fee)"
           value={rate === null ? "—" : `${formatNumber(rate)} NGN`}
           skeletonWidth={isLive && isRatePending && !book ? 120 : undefined}
         />
         <SwapDetailRow
           label="Fee"
-          value={position && quote ? `${formatNumber(position.feeUsdc)} USD (${formatPercent(quote.feeRate)})` : "—"}
+          value={order ? `${formatNumber(order.feeUsdc)} USD (${formatPercent(order.feeUsdc / order.notionalUsdc)})` : "—"}
         />
         <SwapDetailRow
-          label="You get"
-          strong={position !== null}
+          label="You lock"
+          strong={order !== null}
           hint="Settled in cash in USD on the date you lock until: the difference between this rate and the market's then."
-          value={position ? (accountCode === "USDC" ? `₦${formatNumber(position.locked)}` : `$${formatNumber(position.locked)}`) : "—"}
+          value={order && orderUsdc !== null ? (isBuying ? formatMoney("cNGN", order.cngn) : formatMoney("USDC", orderUsdc)) : "—"}
         />
       </dl>
 
