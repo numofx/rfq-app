@@ -223,9 +223,12 @@ export function TradeAction({
   submittingLabel = "Placing order",
   status,
   note,
+  buttonClassName,
 }: {
   session: TradeSession | null;
   label: string;
+  /** Overrides on this action's button, e.g. its corner radius. */
+  buttonClassName?: string;
   /** What the button reads while the action runs. */
   submittingLabel?: string;
   /** The last order filled in full: the button reads Confirmed instead of reporting it underneath. */
@@ -240,13 +243,13 @@ export function TradeAction({
   if (session === null) {
     return (
       <>
-        <button type="button" disabled className={PRIMARY_BUTTON}>{label}</button>
+        <button type="button" disabled className={cn(PRIMARY_BUTTON, buttonClassName)}>{label}</button>
         <p className={NOTE}>Trading isn&apos;t available yet.</p>
       </>
     );
   }
   if (!session.isReady) {
-    return <button type="button" disabled className={PRIMARY_BUTTON}>Loading</button>;
+    return <button type="button" disabled className={cn(PRIMARY_BUTTON, buttonClassName)}>Loading</button>;
   }
   if (!session.isAuthenticated) {
     return <EmailVerification session={session} />;
@@ -257,7 +260,7 @@ export function TradeAction({
   if (session.isResolving) {
     return (
       <>
-        <button type="button" disabled className={PRIMARY_BUTTON}>{label}</button>
+        <button type="button" disabled className={cn(PRIMARY_BUTTON, buttonClassName)}>{label}</button>
         <p className={NOTE}>Finding your trading account</p>
       </>
     );
@@ -265,7 +268,7 @@ export function TradeAction({
   if (session.subaccountId === null) {
     return (
       <>
-        <button type="button" disabled className={PRIMARY_BUTTON}>{label}</button>
+        <button type="button" disabled className={cn(PRIMARY_BUTTON, buttonClassName)}>{label}</button>
         <p className={NOTE}>
           {session.lookupFailed ? (
             "We couldn't read your trading account. Try again shortly."
@@ -288,7 +291,7 @@ export function TradeAction({
       <button
         type="submit"
         disabled={isConfirmed || disabledReason !== null || isSubmitting}
-        className={cn(PRIMARY_BUTTON, "flex items-center justify-center gap-2", isConfirmed && CONFIRMED_BUTTON)}
+        className={cn(PRIMARY_BUTTON, "flex items-center justify-center gap-2", isConfirmed && CONFIRMED_BUTTON, buttonClassName)}
       >
         {isConfirmed ? (
           <>

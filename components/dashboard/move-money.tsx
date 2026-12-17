@@ -63,6 +63,9 @@ const formatNumber = (value: number) =>
 
 const formatPercent = (fraction: number) => `${(fraction * 100).toFixed(2)}%`;
 
+/** A fee in USD: under a cent reads <$0.01 rather than $0.00, which would say there is none. */
+const formatFeeUsd = (value: number) => (value > 0 && value < 0.01 ? "<$0.01" : `$${formatNumber(value)}`);
+
 const formatMoney = (currency: Currency, value: number) => `${currency === "USDC" ? "$" : "₦"}${formatNumber(value)}`;
 
 function otherCurrency(currency: Currency): Currency {
@@ -268,6 +271,12 @@ function LockRateForm({
   const { book, isPending: isRatePending } = useForwardBook(symbol);
   const { market } = useVenueMarket(symbol);
   const { isConfirmed, isSubmitting, status, reset, submit } = useOrderSubmission(session);
+  // The currency is picked in the dialog's title; a new one clears the last order's outcome.
+  const [shownInto, setShownInto] = useState(intoCode);
+  if (shownInto !== intoCode) {
+    setShownInto(intoCode);
+    reset();
+  }
 
   const value = Number(amount);
   const isLive = series !== null && expiry !== null;
@@ -308,12 +317,12 @@ function LockRateForm({
 
   return (
     <form className="mt-5" onSubmit={onSubmit}>
-      <div className={cn(SWAP_PANEL, isShortOfMargin ? SWAP_PANEL_ERROR : SWAP_PANEL_IDLE)}>
+      <div className={cn("rounded-xl px-5 pb-4 pt-3.5 transition-colors", isShortOfMargin ? SWAP_PANEL_ERROR : SWAP_PANEL_IDLE)}>
         <div className="flex h-7 items-center justify-between gap-3">
-          <span className={SWAP_LABEL}>Amount</span>
+          <span className="text-[13px] text-black/70 dark:text-white/70">Amount</span>
           <span className="flex items-center gap-2">
-            <span className={SWAP_BALANCE}>
-              {available === null ? "—" : formatNumber(available)} {account.fiat}
+            <span className={SWAP_BALANCE} title={`${account.fiat} available`}>
+              Bal {available === null ? "—" : formatNumber(available)}
             </span>
             {available !== null && available > 0 ? (
               <button type="button" onClick={() => changeAmount((Math.floor(available * 100) / 100).toFixed(2))} className={MAX_BUTTON}>
@@ -323,8 +332,10 @@ function LockRateForm({
           </span>
         </div>
         <div className="mt-3 flex items-center gap-3">
-          <div className="flex min-w-0 flex-1 items-baseline font-mono text-[44px] font-semibold leading-none tracking-[-0.02em] text-[#141414] dark:text-white">
-            <span aria-hidden="true">{account.symbol}</span>
+          <div className="flex min-w-0 flex-1 items-baseline gap-2.5 font-mono text-[36px] font-semibold leading-none tracking-[-0.02em] text-[#141414] dark:text-white">
+            <span aria-hidden="true" className="text-black/30 dark:text-white/35">
+              {account.symbol}
+            </span>
             <input
               autoFocus
               aria-label={`Amount to lock in ${account.fiat}`}
@@ -337,7 +348,7 @@ function LockRateForm({
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-black/25 dark:placeholder:text-white/30"
             />
           </div>
-          <TokenPicker label="Lock from" account={account} onSelect={onAccountChange} />
+          <TokenPicker label="Lock from" account={account} onSelect={onAccountChange} variant="field" />
         </div>
         {isShortOfMargin ? (
           <p aria-live="polite" className={cn("mt-3 text-[13px] font-medium", ERROR_TEXT)}>
@@ -346,36 +357,29 @@ function LockRateForm({
         ) : null}
       </div>
 
-      <div className={cn(SWAP_PANEL, SWAP_PANEL_IDLE, "mt-2 flex items-center justify-between gap-3")}>
-        <span className={SWAP_LABEL}>Lock into</span>
-        {isBuying ? (
-          <CurrencyPill
-            label="Lock into"
-            selected={lockOption(future)}
-            options={LOCK_FUTURES.map(lockOption)}
-            onSelect={(code) => {
-              onIntoChange(code as LockCode);
-              reset();
-            }}
-          />
-        ) : (
-          <CurrencyPill label="Lock into" selected={USD_OPTION} />
-        )}
-      </div>
-
-      <div className={cn(SWAP_PANEL, SWAP_PANEL_IDLE, "mt-2")}>
+      <div className="mt-5 px-1">
         <div className="flex h-7 items-center justify-between gap-3">
-          <span id="lock-rate-until" className={SWAP_LABEL}>
+          <span id="lock-rate-until" className="text-[14px] text-black/70 dark:text-white/70">
             Until
           </span>
-          <span className={SWAP_BALANCE}>
-            {expiry && daysLeft !== null ? `${expiry.date} · ${daysLeft} ${daysLeft === 1 ? "day" : "days"}` : "No date open"}
-          </span>
+          {expiry && daysLeft !== null ? (
+            <span className="flex items-center gap-2">
+              <span className={SWAP_BALANCE}>
+                {daysLeft} {daysLeft === 1 ? "day" : "days"}
+              </span>
+              <span className="rounded-md bg-[#F0E9DF] px-2 py-0.5 text-[13px] font-semibold text-[#141414] dark:bg-white/10 dark:text-white">
+                {expiry.date}
+              </span>
+            </span>
+          ) : (
+            <span className={SWAP_BALANCE}>No date open</span>
+          )}
         </div>
-        <div role="radiogroup" aria-labelledby="lock-rate-until" className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+        <div role="radiogroup" aria-labelledby="lock-rate-until" className="mt-2 flex flex-wrap gap-1">
           {LOCK_MONTHS.map((option) => {
             const optionSeries = open.find(({ month }) => month === option.month) ?? null;
-            const isOpen = optionSeries !== null;
+            // Only months this currency has listed are offered.
+            if (optionSeries === null) return null;
             const isSelected = option.month === selected;
             return (
               <button
@@ -383,25 +387,21 @@ function LockRateForm({
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
-                disabled={!isOpen}
-                title={isOpen ? `Until ${option.date}` : `Nothing listed for ${option.date} yet`}
+                title={`Until ${option.date}`}
                 onClick={() => {
                   setPicked(option.month);
                   reset();
                 }}
                 className={cn(
-                  "flex h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/20",
+                  "flex h-[52px] min-w-[88px] flex-col items-center justify-center gap-1 rounded-full px-5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/20",
                   isSelected
-                    ? "bg-[#141414] text-white dark:bg-white dark:text-[#141414]"
-                    : "bg-white text-[#141414] hover:bg-white/80 dark:bg-white/10 dark:text-white",
-                  !isOpen && "cursor-not-allowed bg-white/50 text-black/30 hover:bg-white/50 dark:bg-white/[0.04] dark:text-white/30"
+                    ? "bg-[#F0E9DF] text-[#141414] dark:bg-white/10 dark:text-white"
+                    : "text-black/60 hover:bg-black/[0.03] dark:text-white/60 dark:hover:bg-white/5"
                 )}
               >
                 <span className="text-[14px] font-semibold leading-none">{option.month}</span>
-                <span className={cn("font-mono text-[11px] leading-none", isSelected ? "opacity-80" : "opacity-60")}>
-                  {optionSeries === null ? (
-                    "—"
-                  ) : optionSeries.symbol === symbol ? (
+                <span className={cn("font-mono text-[11px] leading-none", isSelected ? "opacity-90" : "opacity-80")}>
+                  {optionSeries.symbol === symbol ? (
                     isRatePending && !book ? "…" : reference ? formatLockRate(reference.rate) : "—"
                   ) : (
                     <SeriesRate symbol={optionSeries.symbol} amountIn={amountIn} format={formatLockRate} />
@@ -413,7 +413,7 @@ function LockRateForm({
         </div>
       </div>
 
-      <dl className="mt-5 space-y-2.5 px-5 text-[14px]">
+      <dl className="mt-4 space-y-2.5 border-t border-black/[0.07] px-1 pt-4 text-[14px] dark:border-white/10">
         <SwapDetailRow
           label="Rate (after fee)"
           value={rate === null ? "—" : `${formatLockRate(rate)} ${future.code}`}
@@ -421,12 +421,14 @@ function LockRateForm({
         />
         <SwapDetailRow
           label="Fee"
-          value={order ? `${formatNumber(order.feeUsdc)} USD (${formatPercent(order.feeUsdc / order.notionalUsdc)})` : "—"}
+          value={order ? formatFeeUsd(order.feeUsdc) : "—"}
+          aside={order ? `(${formatPercent(order.feeUsdc / order.notionalUsdc)})` : undefined}
         />
         <SwapDetailRow
           label="You lock"
-          strong={order !== null}
-          hint="Settled in cash in USD on the date you lock until: the difference between this rate and the market's then."
+          strong
+          large
+          title="Settled in cash in USD on the date you lock until: the difference between this rate and the market's then."
           value={order && orderUsdc !== null ? (isBuying ? formatBase(future, order.base, 2) : formatMoney("USDC", orderUsdc)) : "—"}
         />
       </dl>
@@ -435,6 +437,7 @@ function LockRateForm({
         <TradeAction
           session={session}
           label={value > 0 ? "Lock rate" : "Enter an amount"}
+          buttonClassName="rounded-xl"
           disabledReason={disabledReason}
           isSubmitting={isSubmitting}
           isConfirmed={isConfirmed}
@@ -463,10 +466,21 @@ const MAX_BUTTON =
   "h-6 rounded-full bg-white px-2.5 text-[12px] font-semibold text-[#141414] outline-none hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-black/15 dark:bg-white/10 dark:text-white";
 
 /** The white currency pill on a swap panel, with a menu of the accounts. */
-function TokenPicker({ label, account, onSelect }: { label: string; account: Account; onSelect: (currency: Currency) => void }) {
+function TokenPicker({
+  label,
+  account,
+  onSelect,
+  variant,
+}: {
+  label: string;
+  account: Account;
+  onSelect: (currency: Currency) => void;
+  variant?: PillVariant;
+}) {
   return (
     <CurrencyPill
       label={label}
+      variant={variant}
       selected={{ id: account.currency, fiat: account.fiat, flagSrc: account.flagSrc, iconSrc: account.iconSrc }}
       options={ACCOUNTS.map((option) => ({ id: option.currency, fiat: option.fiat, flagSrc: option.flagSrc, iconSrc: option.iconSrc }))}
       onSelect={(id) => onSelect(id as Currency)}
@@ -479,29 +493,65 @@ type PillOption = { id: string; fiat: string; flagSrc: string; iconSrc: string }
 const USD_OPTION: PillOption = { id: "USDC", fiat: ACCOUNTS[0].fiat, flagSrc: ACCOUNTS[0].flagSrc, iconSrc: ACCOUNTS[0].iconSrc };
 const lockOption = (future: LockFuture): PillOption => ({ id: future.code, fiat: future.code, flagSrc: future.flagSrc, iconSrc: future.iconSrc });
 
+/** The Lock rate dialog's title: what is locked, and a pill picking what it locks into. */
+function LockTitle({ from, into, onIntoChange }: { from: Currency; into: LockCode; onIntoChange: (code: LockCode) => void }) {
+  const isBuying = from === "USDC";
+  return (
+    <>
+      Lock {isBuying ? "USD" : "NGN"}
+      <ArrowRight className="h-4 w-4 text-black/50 dark:text-white/50" strokeWidth={1.75} aria-hidden="true" />
+      <span className="sr-only"> to </span>
+      {isBuying ? (
+        <CurrencyPill
+          label="Lock into"
+          variant="title"
+          selected={lockOption(futureByCode(into))}
+          options={LOCK_FUTURES.map(lockOption)}
+          onSelect={(code) => onIntoChange(code as LockCode)}
+        />
+      ) : (
+        <CurrencyPill label="Lock into" variant="title" selected={USD_OPTION} />
+      )}
+    </>
+  );
+}
+
 /** What a lock trades: NGN locks into USD on the cNGN future; USD locks into the chosen currency's. */
 function lockFuture(accountCode: Currency, intoCode: LockCode) {
   return futureByCode(accountCode === "cNGN" ? "NGN" : intoCode);
 }
 
 /** The white currency pill on a swap panel: a menu of `options`, or a plain label when there are none. */
+/** The pill's sizes: on a swap panel, in a dialog's title, or beside an amount field. */
+const PILL_VARIANTS = {
+  panel: { className: "h-11 gap-2 rounded-full bg-white pl-1.5 pr-3 text-[15px] hover:bg-white/80 dark:bg-white/10", icon: 32, chevron: "h-4 w-4" },
+  title: { className: "h-9 gap-1.5 rounded-full bg-[#F0E9DF] pl-1 pr-2.5 text-[16px] hover:bg-[#EAE1D5] dark:bg-white/10", icon: 28, chevron: "h-3.5 w-3.5" },
+  field: { className: "h-9 gap-2 rounded-lg bg-white pl-1.5 pr-2.5 text-[14px] hover:bg-white/80 dark:bg-white/10", icon: 24, chevron: "h-3.5 w-3.5" },
+} as const;
+type PillVariant = keyof typeof PILL_VARIANTS;
+
 function CurrencyPill({
   label,
   selected,
   options,
   onSelect,
+  variant = "panel",
 }: {
   label: string;
   selected: PillOption;
   options?: PillOption[];
   onSelect?: (id: string) => void;
+  variant?: PillVariant;
 }) {
-  const PILL =
-    "flex h-11 shrink-0 items-center gap-2 rounded-full bg-white pl-1.5 pr-3 text-[15px] font-semibold text-[#141414] shadow-[0_1px_2px_rgba(0,0,0,0.04)] outline-none dark:bg-white/10 dark:text-white";
+  const size = PILL_VARIANTS[variant];
+  const PILL = cn(
+    "flex shrink-0 items-center font-semibold text-[#141414] shadow-[0_1px_2px_rgba(0,0,0,0.04)] outline-none dark:text-white",
+    size.className
+  );
   if (!options || !onSelect) {
     return (
-      <span aria-label={`${label}: ${selected.fiat}`} className={cn(PILL, "pr-4")}>
-        <CurrencyIcon account={selected} size={32} />
+      <span aria-label={`${label}: ${selected.fiat}`} className={cn(PILL, variant === "panel" ? "pr-4" : "pr-3")}>
+        <CurrencyIcon account={selected} size={size.icon} />
         {selected.fiat}
       </span>
     );
@@ -512,11 +562,11 @@ function CurrencyPill({
         <button
           type="button"
           aria-label={`${label}: ${selected.fiat}`}
-          className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-white pl-1.5 pr-3 text-[15px] font-semibold text-[#141414] shadow-[0_1px_2px_rgba(0,0,0,0.04)] outline-none hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-black/15 dark:bg-white/10 dark:text-white dark:hover:bg-white/15 dark:focus-visible:ring-white/20"
+          className={cn(PILL, "focus-visible:ring-2 focus-visible:ring-black/15 dark:hover:bg-white/15 dark:focus-visible:ring-white/20")}
         >
-          <CurrencyIcon account={selected} size={32} />
+          <CurrencyIcon account={selected} size={size.icon} />
           {selected.fiat}
-          <ChevronDown className="h-4 w-4 text-black/60 dark:text-white/60" aria-hidden="true" />
+          <ChevronDown className={cn(size.chevron, "text-black/60 dark:text-white/60")} aria-hidden="true" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -545,18 +595,27 @@ function SwapDetailRow({
   value,
   strong = false,
   hint,
+  title,
+  aside,
+  large = false,
   skeletonWidth,
 }: {
   label: string;
   value: string;
   strong?: boolean;
+  /** Explains the row on hover, with no icon. */
+  title?: string;
+  /** Muted text after the value, e.g. a fee's percentage. */
+  aside?: string;
+  /** The row's figure at a larger size: the dialog's result. */
+  large?: boolean;
   /** Explains the row, behind an info icon next to its label. */
   hint?: string;
   /** Set while the value loads: a placeholder bar this wide stands in for it. */
   skeletonWidth?: number;
 }) {
   return (
-    <div className="flex h-5 items-center justify-between gap-4">
+    <div className={cn("flex items-center justify-between gap-4", large ? "h-8 pt-1" : "h-5")} title={title}>
       <dt className={cn("flex shrink-0 items-center gap-1.5 whitespace-nowrap", strong ? "font-semibold text-[#141414] dark:text-white" : "text-black/70 dark:text-white/70")}>
         {label}
         {hint ? (
@@ -568,8 +627,12 @@ function SwapDetailRow({
       {skeletonWidth ? (
         <dd aria-label="Loading" className={SKELETON} style={{ width: skeletonWidth }} />
       ) : (
-        <dd className={cn("min-w-0 truncate text-right font-mono text-[#141414] dark:text-white", strong && "font-semibold")} title={value}>
+        <dd
+          className={cn("min-w-0 truncate text-right font-mono text-[#141414] dark:text-white", strong && "font-semibold", large && "text-[20px]")}
+          title={aside ? `${value} ${aside}` : value}
+        >
           {value}
+          {aside ? <span className="ml-1.5 text-black/50 dark:text-white/50">{aside}</span> : null}
         </dd>
       )}
     </div>
@@ -1559,9 +1622,12 @@ function TradeDialog({
   open,
   onOpenChange,
   wide = false,
+  titleAlign = "center",
   children,
 }: {
-  title: string;
+  title: ReactNode;
+  /** "left" for a title that holds a control: the Lock rate dialog's currency pill. */
+  titleAlign?: "center" | "left";
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Room for large amounts beside a token pill: the Exchange dialog. */
@@ -1578,7 +1644,12 @@ function TradeDialog({
           className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-[32px] bg-[#EDE5DA] p-3 outline-none dark:bg-[#242424]"
         >
           <div className="relative overflow-y-auto overscroll-y-contain rounded-[24px] bg-[#FDFBF7] px-5 pb-7 pt-6 dark:bg-[#1A1A1A] sm:px-8">
-            <Dialog.Title className="text-center text-[17px] font-semibold tracking-[-0.01em] text-[#141414] dark:text-white">
+            <Dialog.Title
+              className={cn(
+                "text-[17px] font-semibold tracking-[-0.01em] text-[#141414] dark:text-white",
+                titleAlign === "left" ? "-mt-1.5 flex min-h-9 items-center gap-2.5 pr-10 text-[20px]" : "text-center"
+              )}
+            >
               {title}
             </Dialog.Title>
             <Dialog.Close
@@ -1661,7 +1732,13 @@ export function MoveMoney({ open, onOpenChange }: { open: boolean; onOpenChange:
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
 
-      <TradeDialog title={lockFrom === "USDC" ? `Lock USD → ${lockInto}` : "Lock NGN → USD"} wide open={dialog === "lock-rate"} onOpenChange={closeUnless("lock-rate")}>
+      <TradeDialog
+        title={<LockTitle from={lockFrom} into={lockInto} onIntoChange={setLockInto} />}
+        titleAlign="left"
+        wide
+        open={dialog === "lock-rate"}
+        onOpenChange={closeUnless("lock-rate")}
+      >
         <WithTradeSession>
           {(session) => (
             <LockRateForm session={session} accountCode={lockFrom} onAccountChange={setLockFrom} intoCode={lockInto} onIntoChange={setLockInto} />
