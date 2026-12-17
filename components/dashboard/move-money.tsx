@@ -21,7 +21,7 @@ import { useSendTransaction } from "@privy-io/react-auth";
 import { createBasePublicClient, getAppChain } from "@/lib/venue/config";
 import { recipientProblem, usdcTransfer, waitForTransfer } from "@/lib/venue/send";
 import type { VenueMarket } from "@/lib/venue/market";
-import { formatBase, futureByCode, LOCK_FUTURES, type LockCode, type LockFuture } from "@/lib/venue/futures";
+import { formatBase, futureByCode, LOCK_FUTURES, openSeries, type FutureSymbol, type LockCode, type LockFuture } from "@/lib/venue/futures";
 import { ExchangeStopped, MIN_DEPOSIT, runExchange, type ExchangeResume, type SendCall } from "@/lib/venue/exchange";
 import { loadResume, resumeHolding, saveResume } from "@/lib/venue/exchange-resume";
 import { EXCHANGE_TOKENS, fetchZeroExQuote } from "@/lib/zeroex";
@@ -30,18 +30,16 @@ import { placeOrder, planOrder, type OrderPlan, type PlacedOrder } from "@/lib/v
 import { cn } from "@/lib/utils";
 
 /**
- * The months a rate can be locked until, as the Lock rate dialog lists them. Only LISTED_EXPIRY has listed books
- * (cNGN-, MXNB- and EURC-31DEC26, from 14:00 UTC); the rest show greyed out until their series are listed and wired up.
+ * The months a rate can be locked until, as the Lock rate dialog lists them. A month is open for a currency when that
+ * currency has an unexpired series in it (LOCK_FUTURES `series`); the rest show greyed out until one is listed.
  */
-const LOCK_EXPIRIES: { month: string; date: string; expiresAt: number }[] = [
-  { month: "Dec", date: "Dec 31", expiresAt: Date.UTC(2026, 11, 31, 14) / 1000 },
-  { month: "Jan", date: "Jan 31", expiresAt: Date.UTC(2027, 0, 31, 14) / 1000 },
-  { month: "Feb", date: "Feb 28", expiresAt: Date.UTC(2027, 1, 28, 14) / 1000 },
-  { month: "Mar", date: "Mar 31", expiresAt: Date.UTC(2027, 2, 31, 14) / 1000 },
-  { month: "Jun", date: "Jun 30", expiresAt: Date.UTC(2027, 5, 30, 14) / 1000 },
+const LOCK_MONTHS: { month: string; date: string }[] = [
+  { month: "Dec", date: "Dec 31" },
+  { month: "Jan", date: "Jan 31" },
+  { month: "Feb", date: "Feb 28" },
+  { month: "Mar", date: "Mar 31" },
+  { month: "Jun", date: "Jun 30" },
 ];
-/** The one expiry the app trades: the 31DEC26 series in LOCK_FUTURES. */
-const LISTED_EXPIRY = "Dec";
 
 type Currency = "USDC" | "cNGN";
 type Account = (typeof ACCOUNTS)[number];
@@ -255,18 +253,24 @@ function LockRateForm({
   const isBuying = accountCode === "USDC";
   const future = lockFuture(accountCode, intoCode);
   const amountIn = isBuying ? "USDC" : "base";
-  const { book, isPending: isRatePending } = useForwardBook(future.symbol);
-  const { market } = useVenueMarket(future.symbol);
-  const { isConfirmed, isSubmitting, status, reset, submit } = useOrderSubmission(session);
 
   const nowMs = Date.now();
-  const isOpen = (expiry: (typeof LOCK_EXPIRIES)[number]) => expiry.month === LISTED_EXPIRY && expiry.expiresAt * 1000 > nowMs;
-  const [selected, setSelected] = useState(() => LOCK_EXPIRIES.find(isOpen)?.month ?? null);
-  const expiry = LOCK_EXPIRIES.find(({ month }) => month === selected) ?? null;
-  const daysLeft = expiry ? Math.max(0, Math.ceil((expiry.expiresAt * 1000 - nowMs) / 86_400_000)) : null;
+  const open = openSeries(future, nowMs);
+  const [picked, setPicked] = useState<string | null>(null);
+  // The month picked, if this currency has it open; otherwise its soonest open series (a currency change keeps the
+  // month when the new currency lists it too).
+  const series = open.find(({ month }) => month === picked) ?? open[0] ?? null;
+  const selected = series?.month ?? null;
+  const expiry = LOCK_MONTHS.find(({ month }) => month === selected) ?? null;
+  const daysLeft = series ? Math.max(0, Math.ceil((series.expiresAt * 1000 - nowMs) / 86_400_000)) : null;
+  // With nothing open the hooks still need a symbol; isLive keeps its book unused.
+  const symbol = series?.symbol ?? future.series[0].symbol;
+  const { book, isPending: isRatePending } = useForwardBook(symbol);
+  const { market } = useVenueMarket(symbol);
+  const { isConfirmed, isSubmitting, status, reset, submit } = useOrderSubmission(session);
 
   const value = Number(amount);
-  const isLive = expiry !== null && isOpen(expiry);
+  const isLive = series !== null && expiry !== null;
   const reference = book && isLive ? quoteForward(book, 0, amountIn, nowMs) : null;
   const quote = book && isLive && value > 0 ? quoteForward(book, value, amountIn, nowMs) : null;
   const available = balanceOf(session, accountCode);
@@ -369,20 +373,20 @@ function LockRateForm({
           </span>
         </div>
         <div role="radiogroup" aria-labelledby="lock-rate-until" className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-          {LOCK_EXPIRIES.map((option) => {
-            const open = isOpen(option);
+          {LOCK_MONTHS.map((option) => {
+            const optionSeries = open.find(({ month }) => month === option.month) ?? null;
+            const isOpen = optionSeries !== null;
             const isSelected = option.month === selected;
-            const chipRate = open && reference ? formatLockRate(reference.rate) : "—";
             return (
               <button
                 key={option.month}
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
-                disabled={!open}
-                title={open ? `Until ${option.date}` : `Nothing listed for ${option.date} yet`}
+                disabled={!isOpen}
+                title={isOpen ? `Until ${option.date}` : `Nothing listed for ${option.date} yet`}
                 onClick={() => {
-                  setSelected(option.month);
+                  setPicked(option.month);
                   reset();
                 }}
                 className={cn(
@@ -390,12 +394,18 @@ function LockRateForm({
                   isSelected
                     ? "bg-[#141414] text-white dark:bg-white dark:text-[#141414]"
                     : "bg-white text-[#141414] hover:bg-white/80 dark:bg-white/10 dark:text-white",
-                  !open && "cursor-not-allowed bg-white/50 text-black/30 hover:bg-white/50 dark:bg-white/[0.04] dark:text-white/30"
+                  !isOpen && "cursor-not-allowed bg-white/50 text-black/30 hover:bg-white/50 dark:bg-white/[0.04] dark:text-white/30"
                 )}
               >
                 <span className="text-[14px] font-semibold leading-none">{option.month}</span>
                 <span className={cn("font-mono text-[11px] leading-none", isSelected ? "opacity-80" : "opacity-60")}>
-                  {open && isRatePending && !book ? "…" : chipRate}
+                  {optionSeries === null ? (
+                    "—"
+                  ) : optionSeries.symbol === symbol ? (
+                    isRatePending && !book ? "…" : reference ? formatLockRate(reference.rate) : "—"
+                  ) : (
+                    <SeriesRate symbol={optionSeries.symbol} amountIn={amountIn} format={formatLockRate} />
+                  )}
                 </span>
               </button>
             );
@@ -434,6 +444,14 @@ function LockRateForm({
       </div>
     </form>
   );
+}
+
+/** An unselected month's rate on its chip: its own series' book, quoted the way the selected one is. */
+function SeriesRate({ symbol, amountIn, format }: { symbol: FutureSymbol; amountIn: "USDC" | "base"; format: (rate: number) => string }) {
+  const { book, isPending } = useForwardBook(symbol);
+  if (isPending && !book) return "…";
+  const reference = book ? quoteForward(book, 0, amountIn, Date.now()) : null;
+  return reference ? format(reference.rate) : "—";
 }
 
 const SWAP_PANEL = "rounded-2xl px-5 pb-4 pt-4 transition-colors";

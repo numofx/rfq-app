@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAddress, isAddress } from "viem";
 import { type BookDepth, depthToLevels } from "@/lib/venue/book-depth";
-import { isFutureSymbol, LOCK_FUTURES } from "@/lib/venue/futures";
+import { futureOfSymbol, isFutureSymbol } from "@/lib/venue/futures";
 import type { VenueMarket } from "@/lib/venue/market";
 
 export const dynamic = "force-dynamic";
@@ -79,7 +79,7 @@ export async function GET(request: Request) {
       marketId: depth.market_id,
       amountScale: listing.amount_scale,
       unitBase,
-      lotUnits: LOCK_FUTURES.find((future) => future.symbol === symbol)?.lotUnits ?? 1,
+      lotUnits: futureOfSymbol(symbol)?.lotUnits ?? 1,
       contractSize,
       takerFeeBps: listing.taker_fee_bps,
       fillBand,
