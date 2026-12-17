@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import type { ForwardBook } from "@/lib/forward-quote";
 import { type BookDepth, depthToLevels } from "@/lib/venue/book-depth";
-import { FUTURE_SYMBOL } from "@/lib/venue/market";
+import { isFutureSymbol } from "@/lib/venue/futures";
 
 export const dynamic = "force-dynamic";
 
 // The markets service sends no CORS headers, so the browser reads it through here.
 const MARKETS_API_URL = process.env.MARKETS_API_URL || "https://api.numofx.com";
-const MARKET = FUTURE_SYMBOL;
 const TIMEOUT_MS = 4000;
 
 interface MarketListing {
@@ -32,7 +31,12 @@ async function fetchJson<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-export async function GET() {
+/** The series' onchain book and index, for quoting a lock: `?symbol=` one of the listed futures. */
+export async function GET(request: Request) {
+  const MARKET = new URL(request.url).searchParams.get("symbol") ?? "";
+  if (!isFutureSymbol(MARKET)) {
+    return NextResponse.json({ error: "unknown market" }, { status: 400 });
+  }
   try {
     const [depth, listings] = await Promise.all([
       fetchJson<BookDepth>(`/book-depth?symbol=${MARKET}`),
@@ -53,7 +57,7 @@ export async function GET() {
     const low = Number(listing.fill_band_low ?? 0);
     const high = Number(listing.fill_band_high ?? 0);
     const band = low > 0 && high > low ? { low, high } : null;
-    // Sizes in cNGN; what the onchain book fills now, cut at the band the chain accepts.
+    // Sizes in the base token; what the onchain book fills now, cut at the band the chain accepts.
     const bids = depthToLevels(depth.bids, contractSize, band);
     const asks = depthToLevels(depth.asks, contractSize, band);
     const isOpen = band !== null && listing.future?.trading_open === true && listing.future?.band_status === "ok";

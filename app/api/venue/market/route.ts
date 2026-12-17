@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getAddress, isAddress } from "viem";
 import { type BookDepth, depthToLevels } from "@/lib/venue/book-depth";
-import { FUTURE_SYMBOL, type VenueMarket } from "@/lib/venue/market";
+import { isFutureSymbol, LOCK_FUTURES } from "@/lib/venue/futures";
+import type { VenueMarket } from "@/lib/venue/market";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,7 @@ async function fetchJson<T>(path: string): Promise<T> {
 /** The series' take parameters and what its onchain book fills now, for signing a take against. */
 export async function GET(request: Request) {
   const symbol = new URL(request.url).searchParams.get("symbol") ?? "";
-  if (symbol !== FUTURE_SYMBOL) {
+  if (!isFutureSymbol(symbol)) {
     return NextResponse.json({ error: "unknown market" }, { status: 400 });
   }
 
@@ -52,16 +53,16 @@ export async function GET(request: Request) {
     const low = Number(listing.fill_band_low);
     const high = Number(listing.fill_band_high);
     const contractSize = Number(listing.future?.contract_size);
-    const unitCngn = (Number(listing.contract_multiplier) * Number(listing.amount_scale)) / 1e18;
+    const unitBase = (Number(listing.contract_multiplier) * Number(listing.amount_scale)) / 1e18;
     const lastTradeTime = listing.future?.last_trade_time;
-    if (!(unitCngn > 0) || !(contractSize > 0) || typeof lastTradeTime !== "number") {
+    if (!(unitBase > 0) || !(contractSize > 0) || typeof lastTradeTime !== "number") {
       throw new Error(`${symbol} has no usable size`);
     }
     const bandReadable = low > 0 && high > low;
     const fillBand = { low: bandReadable ? low : 0, high: bandReadable ? high : 0 };
 
     // Venue units per contract: 1,000 at a thousandth of a contract each.
-    const unitsPerContract = contractSize / unitCngn;
+    const unitsPerContract = contractSize / unitBase;
     const bids = depthToLevels(depth.bids, unitsPerContract, fillBand);
     const asks = depthToLevels(depth.asks, unitsPerContract, fillBand);
     const isCrossed = bids.length > 0 && asks.length > 0 && bids[0].price >= asks[0].price;
@@ -73,11 +74,12 @@ export async function GET(request: Request) {
       Date.now() / 1000 < lastTradeTime;
 
     const market: VenueMarket = {
-      symbol: FUTURE_SYMBOL,
+      symbol,
       book: getAddress(depth.book),
       marketId: depth.market_id,
       amountScale: listing.amount_scale,
-      unitCngn,
+      unitBase,
+      lotUnits: LOCK_FUTURES.find((future) => future.symbol === symbol)?.lotUnits ?? 1,
       contractSize,
       takerFeeBps: listing.taker_fee_bps,
       fillBand,

@@ -67,12 +67,12 @@ export function buildBookTake({
 }: {
   book: string;
   marketId: number;
-  /** The base per contract: 1,000,000 cNGN. */
+  /** The base token per contract: 1,000,000 cNGN, or 1,000 EURC or MXNB. */
   contractSize: bigint;
   /** One venue unit as position units: 1e15, a thousandth of a contract. */
   amountScale: bigint;
   isBuy: boolean;
-  /** The worst price, USDC per cNGN, as a decimal. */
+  /** The worst price, USDC per base token, as a decimal. */
   limitPrice: string;
   reduceOnly: boolean;
   subaccountId: string;

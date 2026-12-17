@@ -1,6 +1,6 @@
 import type { ConnectedWallet } from "@privy-io/react-auth";
 import { createWalletClient, custom } from "viem";
-import { INITIAL_MARGIN_RATE } from "@/lib/forward-quote";
+import type { AmountIn } from "@/lib/forward-quote";
 import { getAppChain } from "@/lib/venue/config";
 import { type BookTakeOutcome, buildBookTake, interpretBookTakeResponse } from "@/lib/venue/book-take";
 import { averageFillPrice, worstFillPrice, type VenueMarket } from "@/lib/venue/market";
@@ -10,13 +10,14 @@ const MAX_SLIPPAGE = 0.005;
 
 export type OrderPlan = {
   side: "buy" | "sell";
-  /** Whole venue units: 1,000 cNGN of notional each. */
+  /** Whole venue units: a thousandth of a contract each. */
   units: number;
-  /** The signed limit in USDC per cNGN, as a decimal string. */
+  /** The signed limit in USDC per base token, as a decimal string. */
   limitPrice: string;
-  /** The average price the book fills `units` at now, in USDC per cNGN. */
+  /** The average price the book fills `units` at now, in USDC per base token. */
   expectedPrice: number;
-  cngn: number;
+  /** The position in the base token, of notional. */
+  base: number;
   notionalUsdc: number;
   feeUsdc: number;
   /** The initial margin the position needs; null on a close. */
@@ -26,30 +27,37 @@ export type OrderPlan = {
 };
 
 /**
- * The take an amount in the account's currency comes to. A USDC account goes long cNGN, off the asks; a cNGN
- * account goes short, into the bids. Returns a reason instead
+ * The take an amount comes to. An amount in USDC goes long the base token, off the asks; an amount in the base
+ * token goes short, into the bids. `initialMarginRate` is the series' (futures.ts). Returns a reason instead
  * when there is no order to place.
  */
-export function planOrder(market: VenueMarket, currency: "USDC" | "cNGN", amount: number): OrderPlan | string {
+export function planOrder(
+  market: VenueMarket,
+  amountIn: AmountIn,
+  amount: number,
+  initialMarginRate: number,
+  baseName: string
+): OrderPlan | string {
   if (!market.isOpen) return "This market isn't trading right now";
   if (!(amount > 0)) return "Enter an amount";
 
   const feeRate = market.takerFeeBps / 10_000;
-  const side = currency === "USDC" ? "buy" : "sell";
+  const side = amountIn === "USDC" ? "buy" : "sell";
   const levels = side === "buy" ? market.asks : market.bids;
   if (levels.length === 0) return "No liquidity right now";
 
   let units: number;
-  if (currency === "cNGN") {
-    units = Math.floor(amount / market.unitCngn + 1e-9);
+  if (amountIn === "base") {
+    units = Math.floor(amount / market.unitBase + 1e-9);
   } else {
     // The amount is the USDC notional to lock: re-price once at the average of the first guess.
-    const firstGuess = Math.floor(amount / (levels[0].price * market.unitCngn));
+    const firstGuess = Math.floor(amount / (levels[0].price * market.unitBase));
     const average = averageFillPrice(levels, Math.max(firstGuess, 1)) ?? levels[0].price;
-    units = Math.floor(amount / (average * market.unitCngn));
+    units = Math.floor(amount / (average * market.unitBase));
   }
 
-  if (units < 1) return `The minimum is ${market.unitCngn.toLocaleString("en-US")} cNGN`;
+  units = wholeLots(market, units);
+  if (units < 1) return `The minimum is ${(market.lotUnits * market.unitBase).toLocaleString("en-US")} ${baseName}`;
 
   const worst = worstFillPrice(levels, units);
   const expectedPrice = averageFillPrice(levels, units);
@@ -57,31 +65,31 @@ export function planOrder(market: VenueMarket, currency: "USDC" | "cNGN", amount
 
   const limit = clampToBand(market, side === "buy" ? worst * (1 + MAX_SLIPPAGE) : worst * (1 - MAX_SLIPPAGE));
 
-  const cngn = units * market.unitCngn;
-  const notionalUsdc = cngn * expectedPrice;
+  const base = units * market.unitBase;
+  const notionalUsdc = base * expectedPrice;
   return {
     side,
     units,
     limitPrice: limit.toFixed(18),
     expectedPrice,
-    cngn,
+    base,
     notionalUsdc,
     feeUsdc: notionalUsdc * feeRate,
-    marginUsdc: notionalUsdc * INITIAL_MARGIN_RATE,
+    marginUsdc: notionalUsdc * initialMarginRate,
     reduceOnly: false,
   };
 }
 
 /**
- * The take that closes a futures position of `cngn` (positive): it sells a long into the bids, or
+ * The take that closes a futures position of `base` (positive, in the base token): it sells a long into the bids, or
  * buys a short back off the asks. Returns a reason instead when it can't be placed.
  */
-export function planClose(market: VenueMarket, side: "long" | "short", cngn: number): OrderPlan | string {
+export function planClose(market: VenueMarket, side: "long" | "short", base: number): OrderPlan | string {
   if (!market.isOpen) return "This market isn't trading right now";
   const closeSide = side === "long" ? "sell" : "buy";
   const levels = closeSide === "buy" ? market.asks : market.bids;
   if (levels.length === 0) return "No liquidity right now";
-  const units = Math.round(cngn / market.unitCngn);
+  const units = wholeLots(market, Math.round(base / market.unitBase));
   if (units < 1) return "Nothing to close";
 
   const worst = worstFillPrice(levels, units);
@@ -90,18 +98,24 @@ export function planClose(market: VenueMarket, side: "long" | "short", cngn: num
 
   const limit = clampToBand(market, closeSide === "buy" ? worst * (1 + MAX_SLIPPAGE) : worst * (1 - MAX_SLIPPAGE));
 
-  const notionalUsdc = units * market.unitCngn * expectedPrice;
+  const notionalUsdc = units * market.unitBase * expectedPrice;
   return {
     side: closeSide,
     units,
     limitPrice: limit.toFixed(18),
     expectedPrice,
-    cngn: units * market.unitCngn,
+    base: units * market.unitBase,
     notionalUsdc,
     feeUsdc: notionalUsdc * (market.takerFeeBps / 10_000),
     marginUsdc: null,
     reduceOnly: true,
   };
+}
+
+/** `units` rounded down to whole book lots: the book fills lots, and a take it cannot fill whole reverts. */
+function wholeLots(market: VenueMarket, units: number) {
+  const lot = Math.max(1, market.lotUnits);
+  return Math.floor(units / lot + 1e-9) * lot;
 }
 
 /** The chain refuses a fill outside the band, so the limit never goes past it. */

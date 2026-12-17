@@ -6,6 +6,7 @@ import {
   createBasePublicClient,
   getSubaccountsAddress,
 } from "@/lib/venue/config";
+import { LOCK_FUTURES, type LockFuture } from "@/lib/venue/futures";
 
 /** Every change to an account's balance of one asset, as the SubAccounts ledger records it. */
 const balanceAdjusted = parseAbiItem(
@@ -13,9 +14,10 @@ const balanceAdjusted = parseAbiItem(
 );
 const TRANSFER_TOPIC = toEventSelector(parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)"));
 
-/** The cNGN FutureAsset (every series), whose ledger balance is the position in whole contracts (1e18 each). */
-const CNGN_FUTURE_ASSET = "0xcacee66ad41fd1472a47d7d5fe372ffbfac9aa75";
-const CNGN_PER_FUTURE_CONTRACT = 1_000_000;
+/** The future a FutureAsset (every series) belongs to; its ledger balance is the position in whole contracts (1e18 each). */
+function futureOfAsset(asset: `0x${string}`): LockFuture | null {
+  return LOCK_FUTURES.find((future) => isAddressEqual(asset, future.futureAsset)) ?? null;
+}
 
 export type TransactionKind = "deposit" | "withdrawal" | "buy" | "sell" | "lock" | "settlement" | "other";
 
@@ -26,8 +28,10 @@ export type Transaction = {
   /** Net change in the account, in whole units. Fees are folded into the USDC change. */
   usdc: number;
   cngn: number;
-  /** Futures only: the change in position, in cNGN of notional (positive is long). */
-  futureCngn: number;
+  /** Futures only: the change in position, in the base token of notional (positive is long). */
+  futureBase: number;
+  /** Futures only: whose future it is. */
+  futureCode: LockFuture["code"] | null;
 };
 
 /** `assetAndSubId` packs the asset's 20 bytes with a 12-byte sub id. */
@@ -67,14 +71,19 @@ export async function readTransactions(subaccountId: string, ownerAddress: strin
     toBlock: await client.getBlockNumber(),
   });
 
-  const byHash = new Map<Hash, { block: bigint; usdc: number; cngn: number; futureCngn: number; other: boolean }>();
+  type Entry = { block: bigint; usdc: number; cngn: number; futureBase: number; futureCode: LockFuture["code"] | null; other: boolean };
+  const byHash = new Map<Hash, Entry>();
   for (const log of logs) {
-    const entry = byHash.get(log.transactionHash) ?? { block: log.blockNumber, usdc: 0, cngn: 0, futureCngn: 0, other: false };
+    const entry = byHash.get(log.transactionHash) ?? { block: log.blockNumber, usdc: 0, cngn: 0, futureBase: 0, futureCode: null, other: false };
     const asset = assetOf(log.args.assetAndSubId as Hash);
+    const future = futureOfAsset(asset);
     const amount = Number(log.args.amount ?? 0n) / 1e18;
     if (isAddressEqual(asset, USDC_CASH_ASSET)) entry.usdc += amount;
     else if (isAddressEqual(asset, CNGN_ASSET)) entry.cngn += amount;
-    else if (isAddressEqual(asset, CNGN_FUTURE_ASSET)) entry.futureCngn += amount * CNGN_PER_FUTURE_CONTRACT;
+    else if (future && (entry.futureCode === null || entry.futureCode === future.code)) {
+      entry.futureBase += amount * future.contractSize;
+      entry.futureCode = future.code;
+    }
     else entry.other = true;
     byHash.set(log.transactionHash, entry);
   }
@@ -87,13 +96,14 @@ export async function readTransactions(subaccountId: string, ownerAddress: strin
   const transactions = await Promise.all(
     [...byHash.entries()].map(async ([hash, entry]): Promise<Transaction> => {
       let kind: TransactionKind = "other";
-      if (entry.futureCngn !== 0) kind = "lock";
+      if (entry.futureBase !== 0) kind = "lock";
       else if (entry.cngn !== 0 && entry.usdc !== 0) kind = entry.cngn > 0 ? "buy" : "sell";
       else if (!entry.other && (entry.usdc !== 0 || entry.cngn !== 0)) {
         const direction = await walletDirection(hash, owner).catch(() => null);
         kind = direction === "in" ? "deposit" : direction === "out" ? "withdrawal" : "settlement";
       }
-      return { hash, time: times.get(entry.block) ?? 0, kind, usdc: entry.usdc, cngn: entry.cngn, futureCngn: entry.futureCngn };
+      const { usdc, cngn, futureBase, futureCode } = entry;
+      return { hash, time: times.get(entry.block) ?? 0, kind, usdc, cngn, futureBase, futureCode };
     })
   );
   return transactions.sort((a, b) => b.time - a.time);

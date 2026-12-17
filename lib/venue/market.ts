@@ -1,12 +1,11 @@
 import type { BookLevel } from "@/lib/forward-quote";
+import type { FutureSymbol } from "@/lib/venue/futures";
 
-/** The series command trades: the cNGN future, on its onchain book. */
-export const FUTURE_SYMBOL = "cNGN-31DEC26";
-export type VenueSymbol = typeof FUTURE_SYMBOL;
+export type VenueSymbol = FutureSymbol;
 
 /**
- * What a take on the series' onchain book needs, from `/markets` and `/book-depth`. Prices are USDC per cNGN.
- * Book sizes are in venue units: 1,000 cNGN of notional, a thousandth of a contract.
+ * What a take on the series' onchain book needs, from `/markets` and `/book-depth`. Prices are USDC per base token.
+ * Book sizes are in venue units, a thousandth of a contract: 1,000 cNGN, or 1 EURC or MXNB, of notional.
  */
 export interface VenueMarket {
   symbol: VenueSymbol;
@@ -15,9 +14,11 @@ export interface VenueMarket {
   marketId: number;
   /** What one venue unit is signed as, out of 1e18 a contract. */
   amountScale: string;
-  /** cNGN in one venue unit. */
-  unitCngn: number;
-  /** cNGN in one contract, which the fee bound is computed per. */
+  /** The base token in one venue unit. */
+  unitBase: number;
+  /** Venue units in one book lot: every take is a whole number of them. */
+  lotUnits: number;
+  /** The base token in one contract, which the fee bound is computed per. */
   contractSize: number;
   takerFeeBps: number;
   /** The band the chain accepts fills inside. */
@@ -41,7 +42,7 @@ export function worstFillPrice(levels: BookLevel[], units: number) {
   return null;
 }
 
-/** USDC per cNGN averaged over the levels `units` fill, or null when the book is too thin. */
+/** USDC per base token averaged over the levels `units` fill, or null when the book is too thin. */
 export function averageFillPrice(levels: BookLevel[], units: number) {
   let remaining = units;
   let cost = 0;

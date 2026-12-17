@@ -20,7 +20,8 @@ import { createWalletClient, custom, formatUnits, parseUnits } from "viem";
 import { useSendTransaction } from "@privy-io/react-auth";
 import { createBasePublicClient, getAppChain } from "@/lib/venue/config";
 import { recipientProblem, usdcTransfer, waitForTransfer } from "@/lib/venue/send";
-import { FUTURE_SYMBOL, type VenueMarket } from "@/lib/venue/market";
+import type { VenueMarket } from "@/lib/venue/market";
+import { formatBase, futureByCode, LOCK_FUTURES, type LockCode, type LockFuture } from "@/lib/venue/futures";
 import { ExchangeStopped, MIN_DEPOSIT, runExchange, type ExchangeResume, type SendCall } from "@/lib/venue/exchange";
 import { loadResume, resumeHolding, saveResume } from "@/lib/venue/exchange-resume";
 import { EXCHANGE_TOKENS, fetchZeroExQuote } from "@/lib/zeroex";
@@ -29,8 +30,8 @@ import { placeOrder, planOrder, type OrderPlan, type PlacedOrder } from "@/lib/v
 import { cn } from "@/lib/utils";
 
 /**
- * The months a rate can be locked until, as the Lock rate dialog lists them. Only LISTED_EXPIRY has a listed book
- * (cNGN-31DEC26, at 14:00 UTC); the rest show greyed out until their series is listed and wired up.
+ * The months a rate can be locked until, as the Lock rate dialog lists them. Only LISTED_EXPIRY has listed books
+ * (cNGN-, MXNB- and EURC-31DEC26, from 14:00 UTC); the rest show greyed out until their series are listed and wired up.
  */
 const LOCK_EXPIRIES: { month: string; date: string; expiresAt: number }[] = [
   { month: "Dec", date: "Dec 31", expiresAt: Date.UTC(2026, 11, 31, 14) / 1000 },
@@ -39,7 +40,7 @@ const LOCK_EXPIRIES: { month: string; date: string; expiresAt: number }[] = [
   { month: "Mar", date: "Mar 31", expiresAt: Date.UTC(2027, 2, 31, 14) / 1000 },
   { month: "Jun", date: "Jun 30", expiresAt: Date.UTC(2027, 5, 30, 14) / 1000 },
 ];
-/** The one expiry the app trades: FUTURE_SYMBOL. */
+/** The one expiry the app trades: the 31DEC26 series in LOCK_FUTURES. */
 const LISTED_EXPIRY = "Dec";
 
 type Currency = "USDC" | "cNGN";
@@ -77,9 +78,9 @@ function balanceOf(session: TradeSession | null, currency: Currency) {
 }
 
 /** What the venue reported for a placed order, in words. */
-function describeOutcome(order: PlacedOrder, market: VenueMarket, filledText: (cngn: number) => string): Status {
+function describeOutcome(order: PlacedOrder, market: VenueMarket, filledText: (base: number) => string): Status {
   const { outcome } = order;
-  if (outcome.kind === "filled") return { tone: "neutral", text: filledText(order.units * market.unitCngn) };
+  if (outcome.kind === "filled") return { tone: "neutral", text: filledText(order.units * market.unitBase) };
   if (outcome.kind === "pending") return { tone: "neutral", text: "Submitted. Waiting for it to settle on chain." };
   return { tone: "error", text: outcome.reason };
 }
@@ -202,7 +203,7 @@ function useOrderSubmission(session: TradeSession | null) {
   // Set when the order filled in full: the button says so, until the form is changed.
   const [isConfirmed, setIsConfirmed] = useState(false);
 
-  async function submit(market: VenueMarket, plan: OrderPlan, filledText: (cngn: number) => string) {
+  async function submit(market: VenueMarket, plan: OrderPlan, filledText: (base: number) => string) {
     if (!canTrade(session)) return;
     setIsSubmitting(true);
     setStatus(null);
@@ -232,20 +233,30 @@ function useOrderSubmission(session: TradeSession | null) {
   return { isConfirmed, isSubmitting, status, reset, submit };
 }
 
-/** Locks a forward rate: a take on the cNGN future's onchain book. Mounted only while open. */
+/**
+ * Locks a forward rate: a take on a future's onchain book. USD locks into NGN, MXN or EUR (long that future); NGN
+ * locks into USD (short the cNGN future), the one currency an account holds besides USD. Mounted only while open.
+ */
 function LockRateForm({
   session,
   accountCode,
   onAccountChange,
+  intoCode,
+  onIntoChange,
 }: {
   session: TradeSession | null;
   accountCode: Currency;
   onAccountChange: (currency: Currency) => void;
+  intoCode: LockCode;
+  onIntoChange: (code: LockCode) => void;
 }) {
   const [amount, setAmount] = useState("");
   const account = ACCOUNTS.find(({ currency }) => currency === accountCode) ?? ACCOUNTS[0];
-  const { book, isPending: isRatePending } = useForwardBook();
-  const { market } = useVenueMarket(FUTURE_SYMBOL);
+  const isBuying = accountCode === "USDC";
+  const future = lockFuture(accountCode, intoCode);
+  const amountIn = isBuying ? "USDC" : "base";
+  const { book, isPending: isRatePending } = useForwardBook(future.symbol);
+  const { market } = useVenueMarket(future.symbol);
   const { isConfirmed, isSubmitting, status, reset, submit } = useOrderSubmission(session);
 
   const nowMs = Date.now();
@@ -256,17 +267,17 @@ function LockRateForm({
 
   const value = Number(amount);
   const isLive = expiry !== null && isOpen(expiry);
-  const reference = book && isLive ? quoteForward(book, 0, accountCode, nowMs) : null;
-  const quote = book && isLive && value > 0 ? quoteForward(book, value, accountCode, nowMs) : null;
+  const reference = book && isLive ? quoteForward(book, 0, amountIn, nowMs) : null;
+  const quote = book && isLive && value > 0 ? quoteForward(book, value, amountIn, nowMs) : null;
   const available = balanceOf(session, accountCode);
 
-  const plan = market && isLive && value > 0 ? planOrder(market, accountCode, value) : null;
+  const plan = market && isLive && value > 0 ? planOrder(market, amountIn, value, future.initialMarginRate, future.base) : null;
   // The order itself, in whole venue units, so the rows show what the button places and not the amount as typed.
   const order = plan !== null && typeof plan !== "string" ? plan : null;
-  const isBuying = accountCode === "USDC";
   // USD after the fee: what a buy costs, or what a sell comes to.
   const orderUsdc = order ? order.notionalUsdc + (isBuying ? order.feeUsdc : -order.feeUsdc) : null;
-  const rate = order && orderUsdc ? order.cngn / orderUsdc : ((quote ?? reference)?.rate ?? null);
+  const rate = order && orderUsdc ? order.base / orderUsdc : ((quote ?? reference)?.rate ?? null);
+  const formatLockRate = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: future.rateDigits, maximumFractionDigits: future.rateDigits });
   const surplus = session?.balances?.imSurplusUsd ?? null;
   const marginNeeded = plan && typeof plan !== "string" ? (plan.marginUsdc ?? 0) + plan.feeUsdc : null;
   const isShortOfMargin = marginNeeded !== null && surplus !== null && marginNeeded > surplus && !isConfirmed;
@@ -288,7 +299,7 @@ function LockRateForm({
     event.preventDefault();
     if (disabledReason !== null || !market || !plan || typeof plan === "string") return;
     const lockedRate = 1 / plan.expectedPrice;
-    void submit(market, plan, (cngn) => `Locked ₦${formatNumber(cngn)} at about ${formatNumber(lockedRate)} NGN per USD.`);
+    void submit(market, plan, (base) => `Locked ${formatBase(future, base, 2)} at about ${formatLockRate(lockedRate)} ${future.code} per USD.`);
   }
 
   return (
@@ -331,6 +342,23 @@ function LockRateForm({
         ) : null}
       </div>
 
+      <div className={cn(SWAP_PANEL, SWAP_PANEL_IDLE, "mt-2 flex items-center justify-between gap-3")}>
+        <span className={SWAP_LABEL}>Lock into</span>
+        {isBuying ? (
+          <CurrencyPill
+            label="Lock into"
+            selected={lockOption(future)}
+            options={LOCK_FUTURES.map(lockOption)}
+            onSelect={(code) => {
+              onIntoChange(code as LockCode);
+              reset();
+            }}
+          />
+        ) : (
+          <CurrencyPill label="Lock into" selected={USD_OPTION} />
+        )}
+      </div>
+
       <div className={cn(SWAP_PANEL, SWAP_PANEL_IDLE, "mt-2")}>
         <div className="flex h-7 items-center justify-between gap-3">
           <span id="lock-rate-until" className={SWAP_LABEL}>
@@ -344,7 +372,7 @@ function LockRateForm({
           {LOCK_EXPIRIES.map((option) => {
             const open = isOpen(option);
             const isSelected = option.month === selected;
-            const chipRate = open && reference ? formatNumber(reference.rate) : "—";
+            const chipRate = open && reference ? formatLockRate(reference.rate) : "—";
             return (
               <button
                 key={option.month}
@@ -378,7 +406,7 @@ function LockRateForm({
       <dl className="mt-5 space-y-2.5 px-5 text-[14px]">
         <SwapDetailRow
           label="Rate (after fee)"
-          value={rate === null ? "—" : `${formatNumber(rate)} NGN`}
+          value={rate === null ? "—" : `${formatLockRate(rate)} ${future.code}`}
           skeletonWidth={isLive && isRatePending && !book ? 120 : undefined}
         />
         <SwapDetailRow
@@ -389,7 +417,7 @@ function LockRateForm({
           label="You lock"
           strong={order !== null}
           hint="Settled in cash in USD on the date you lock until: the difference between this rate and the market's then."
-          value={order && orderUsdc !== null ? (isBuying ? formatMoney("cNGN", order.cngn) : formatMoney("USDC", orderUsdc)) : "—"}
+          value={order && orderUsdc !== null ? (isBuying ? formatBase(future, order.base, 2) : formatMoney("USDC", orderUsdc)) : "—"}
         />
       </dl>
 
@@ -419,31 +447,73 @@ const MAX_BUTTON =
 /** The white currency pill on a swap panel, with a menu of the accounts. */
 function TokenPicker({ label, account, onSelect }: { label: string; account: Account; onSelect: (currency: Currency) => void }) {
   return (
+    <CurrencyPill
+      label={label}
+      selected={{ id: account.currency, fiat: account.fiat, flagSrc: account.flagSrc, iconSrc: account.iconSrc }}
+      options={ACCOUNTS.map((option) => ({ id: option.currency, fiat: option.fiat, flagSrc: option.flagSrc, iconSrc: option.iconSrc }))}
+      onSelect={(id) => onSelect(id as Currency)}
+    />
+  );
+}
+
+type PillOption = { id: string; fiat: string; flagSrc: string; iconSrc: string };
+
+const USD_OPTION: PillOption = { id: "USDC", fiat: ACCOUNTS[0].fiat, flagSrc: ACCOUNTS[0].flagSrc, iconSrc: ACCOUNTS[0].iconSrc };
+const lockOption = (future: LockFuture): PillOption => ({ id: future.code, fiat: future.code, flagSrc: future.flagSrc, iconSrc: future.iconSrc });
+
+/** What a lock trades: NGN locks into USD on the cNGN future; USD locks into the chosen currency's. */
+function lockFuture(accountCode: Currency, intoCode: LockCode) {
+  return futureByCode(accountCode === "cNGN" ? "NGN" : intoCode);
+}
+
+/** The white currency pill on a swap panel: a menu of `options`, or a plain label when there are none. */
+function CurrencyPill({
+  label,
+  selected,
+  options,
+  onSelect,
+}: {
+  label: string;
+  selected: PillOption;
+  options?: PillOption[];
+  onSelect?: (id: string) => void;
+}) {
+  const PILL =
+    "flex h-11 shrink-0 items-center gap-2 rounded-full bg-white pl-1.5 pr-3 text-[15px] font-semibold text-[#141414] shadow-[0_1px_2px_rgba(0,0,0,0.04)] outline-none dark:bg-white/10 dark:text-white";
+  if (!options || !onSelect) {
+    return (
+      <span aria-label={`${label}: ${selected.fiat}`} className={cn(PILL, "pr-4")}>
+        <CurrencyIcon account={selected} size={32} />
+        {selected.fiat}
+      </span>
+    );
+  }
+  return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          aria-label={`${label}: ${account.fiat}`}
+          aria-label={`${label}: ${selected.fiat}`}
           className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-white pl-1.5 pr-3 text-[15px] font-semibold text-[#141414] shadow-[0_1px_2px_rgba(0,0,0,0.04)] outline-none hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-black/15 dark:bg-white/10 dark:text-white dark:hover:bg-white/15 dark:focus-visible:ring-white/20"
         >
-          <CurrencyIcon account={account} size={32} />
-          {account.fiat}
+          <CurrencyIcon account={selected} size={32} />
+          {selected.fiat}
           <ChevronDown className="h-4 w-4 text-black/60 dark:text-white/60" aria-hidden="true" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={6} className={cn(MENU_CONTENT, "min-w-[180px]")}>
-          {ACCOUNTS.map((option) => (
+          {options.map((option) => (
             <DropdownMenu.Item
-              key={option.currency}
-              onSelect={() => onSelect(option.currency as Currency)}
+              key={option.id}
+              onSelect={() => onSelect(option.id)}
               className={cn(MENU_ITEM, "cursor-pointer data-[highlighted]:bg-black/5 dark:data-[highlighted]:bg-white/10")}
             >
               <span className="flex items-center gap-2.5 font-medium">
                 <CurrencyIcon account={option} size={22} />
                 {option.fiat}
               </span>
-              {option.currency === account.currency ? <Check className="h-4 w-4" aria-hidden="true" /> : null}
+              {option.id === selected.id ? <Check className="h-4 w-4" aria-hidden="true" /> : null}
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Content>
@@ -1529,6 +1599,7 @@ export function MoveMoney({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   // Lifted so the dialog's title can name the direction.
   const [lockFrom, setLockFrom] = useState<Currency>("USDC");
+  const [lockInto, setLockInto] = useState<LockCode>("NGN");
   const closeUnless = (kind: DialogKind) => (isOpen: boolean) => setDialog(isOpen ? kind : null);
 
   return (
@@ -1572,8 +1643,12 @@ export function MoveMoney({ open, onOpenChange }: { open: boolean; onOpenChange:
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
 
-      <TradeDialog title={lockFrom === "USDC" ? "Lock USD → NGN" : "Lock NGN → USD"} wide open={dialog === "lock-rate"} onOpenChange={closeUnless("lock-rate")}>
-        <WithTradeSession>{(session) => <LockRateForm session={session} accountCode={lockFrom} onAccountChange={setLockFrom} />}</WithTradeSession>
+      <TradeDialog title={lockFrom === "USDC" ? `Lock USD → ${lockInto}` : "Lock NGN → USD"} wide open={dialog === "lock-rate"} onOpenChange={closeUnless("lock-rate")}>
+        <WithTradeSession>
+          {(session) => (
+            <LockRateForm session={session} accountCode={lockFrom} onAccountChange={setLockFrom} intoCode={lockInto} onIntoChange={setLockInto} />
+          )}
+        </WithTradeSession>
       </TradeDialog>
       <TradeDialog title="Exchange" wide open={dialog === "exchange"} onOpenChange={closeUnless("exchange")}>
         <WithTradeSession>{(session) => <ExchangeForm session={session} />}</WithTradeSession>

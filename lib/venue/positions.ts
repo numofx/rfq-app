@@ -1,13 +1,15 @@
+import { futureOfMarket } from "@/lib/venue/futures";
+
 export type FuturePosition = {
   market: string;
   status: string;
   side: "long" | "short";
   /** Contracts held, positive either way. */
   contracts: number;
-  /** The position in cNGN of notional, positive either way. */
-  cngn: number;
+  /** The position in the base token (cNGN, EURC, MXNB) of notional, positive either way. */
+  base: number;
   notionalUsdc: number;
-  /** USDC per cNGN. */
+  /** USDC per base token. */
   markPrice: number;
   markUpdatedAt: string | null;
   pendingVmUsdc: number;
@@ -20,9 +22,16 @@ export type PositionsResponse = {
   mmSurplusUsd: number | null;
 };
 
-/** MarginEngine v2's dated-futures requirements, as a fraction of notional at the mark. */
-export const FUTURE_INITIAL_MARGIN_RATE = 0.25;
-export const FUTURE_MAINTENANCE_MARGIN_RATE = 0.15;
+/**
+ * MarginEngine v2's dated-futures requirements for a series, as fractions of notional at the mark (futures.ts). A
+ * series the app does not list takes the highest rates there are, so the account never reads healthier than it is.
+ */
+function marginRates(market: string) {
+  const future = futureOfMarket(market);
+  return future
+    ? { initial: future.initialMarginRate, maintenance: future.maintenanceMarginRate }
+    : { initial: 0.25, maintenance: 0.15 };
+}
 
 export type HealthLevel = "healthy" | "watch" | "at-risk";
 
@@ -42,13 +51,14 @@ export type CollateralHealth = {
 
 /**
  * The account's margin position, from the venue's two surpluses. Equity is the maintenance surplus
- * plus the maintenance requirement, which the open futures fix at 15% of notional.
+ * plus the maintenance requirement, each series' maintenance rate times its notional.
  */
 export function collateralHealth(positions: PositionsResponse): CollateralHealth | null {
   const { imSurplusUsd, mmSurplusUsd, futures } = positions;
   if (imSurplusUsd === null || mmSurplusUsd === null) return null;
-  const notional = futures.reduce((total, position) => total + position.notionalUsdc, 0);
-  const equityUsd = mmSurplusUsd + notional * FUTURE_MAINTENANCE_MARGIN_RATE;
+  const maintenanceUsd = futures.reduce((total, p) => total + p.notionalUsdc * marginRates(p.market).maintenance, 0);
+  const initialUsd = futures.reduce((total, p) => total + p.notionalUsdc * marginRates(p.market).initial, 0);
+  const equityUsd = mmSurplusUsd + maintenanceUsd;
   const bufferUsd = mmSurplusUsd;
   const bufferShare = equityUsd > 0 ? Math.min(Math.max(bufferUsd / equityUsd, 0), 1) : 0;
   let level: HealthLevel = "healthy";
@@ -56,7 +66,7 @@ export function collateralHealth(positions: PositionsResponse): CollateralHealth
   else if (bufferShare < 0.5) level = "watch";
   return {
     equityUsd,
-    marginInUseUsd: notional * FUTURE_INITIAL_MARGIN_RATE,
+    marginInUseUsd: initialUsd,
     availableUsd: Math.max(imSurplusUsd, 0),
     bufferUsd,
     bufferShare,
@@ -66,16 +76,17 @@ export function collateralHealth(positions: PositionsResponse): CollateralHealth
 
 /**
  * The mark at which the account reaches maintenance margin if only this position's price moves,
- * in USDC per cNGN, or null when no price gets there. An estimate: it holds the rest of the account
+ * in USDC per base token, or null when no price gets there. An estimate: it holds the rest of the account
  * fixed, including any cNGN collateral.
  */
 export function liquidationPrice(position: FuturePosition, health: CollateralHealth): number | null {
-  const { cngn, markPrice } = position;
-  if (!(cngn > 0)) return null;
-  // Long: equity + cngn·(p − mark) = MM·cngn·p. Short: equity − cngn·(p − mark) = MM·cngn·p.
+  const { base, markPrice } = position;
+  if (!(base > 0)) return null;
+  const mm = marginRates(position.market).maintenance;
+  // Long: equity + base·(p − mark) = MM·base·p. Short: equity − base·(p − mark) = MM·base·p.
   const price =
     position.side === "long"
-      ? (cngn * markPrice - health.equityUsd) / (cngn * (1 - FUTURE_MAINTENANCE_MARGIN_RATE))
-      : (health.equityUsd + cngn * markPrice) / (cngn * (1 + FUTURE_MAINTENANCE_MARGIN_RATE));
+      ? (base * markPrice - health.equityUsd) / (base * (1 - mm))
+      : (health.equityUsd + base * markPrice) / (base * (1 + mm));
   return price > 0 ? price : null;
 }

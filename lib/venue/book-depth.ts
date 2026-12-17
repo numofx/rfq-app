@@ -19,7 +19,8 @@ type BookDepthRung = { contracts: string; filled: string; avg_price?: string };
 /**
  * The depth ladder as book levels: each rung's marginal price, the average over the slice between it and the rung
  * before, (avg_i·filled_i − avg_{i−1}·filled_{i−1}) / (filled_i − filled_{i−1}), and its size times `perContract`
- * (cNGN, or venue units). A rung that adds nothing (the curve ran out) ends the side, and so does the first slice
+ * (cNGN, or venue units). Rungs smaller than the book's lot fill nothing and are skipped; after the first fill, a
+ * rung that adds nothing (the curve ran out) ends the side, and so does the first slice
  * outside the fill band: the chain refuses a fill there, and every slice after it is worse.
  */
 export function depthToLevels(
@@ -32,6 +33,7 @@ export function depthToLevels(
   let prevCost = 0;
   for (const rung of side) {
     const filled = Number(rung.filled);
+    if (filled === 0 && prevFilled === 0) continue;
     const avg = rung.avg_price === undefined ? Number.NaN : Number(rung.avg_price);
     if (!(filled > prevFilled) || !Number.isFinite(avg)) break;
     const cost = avg * filled;

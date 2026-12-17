@@ -7,7 +7,7 @@ import { AlertTriangle, Check, OctagonAlert } from "lucide-react";
 import { PANEL_CARD, PANEL_TRAY } from "@/components/dashboard/panel-styles";
 import { accountHoldings, canTrade, WithTradeSession, type TradeSession } from "@/components/dashboard/trade-session";
 import { usePositions, useVenueMarket } from "@/lib/hooks/useTrading";
-import { FUTURE_SYMBOL } from "@/lib/venue/market";
+import { formatBase, formatRate, futureOfMarket, isFutureSymbol } from "@/lib/venue/futures";
 import { placeOrder, planClose } from "@/lib/venue/place-order";
 import {
   collateralHealth,
@@ -20,9 +20,6 @@ import { cn } from "@/lib/utils";
 
 const usd = (value: number) =>
   `${value < 0 ? "−" : ""}$${Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const ngn = (value: number) => `₦${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
-/** Rates read as cNGN per USDC across command, the inverse of the venue's USDC per cNGN. */
-const rate = (usdcPerCngn: number) => (1 / usdcPerCngn).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** The buffer share below which the account reads At risk; the bar marks it. */
 const AT_RISK_SHARE = 0.2;
@@ -191,15 +188,22 @@ function Cell({ label, value, hint, muted }: { label: string; value: string; hin
 
 function PositionRow({ position, health, session }: { position: FuturePosition; health: CollateralHealth | null; session: TradeSession }) {
   const queryClient = useQueryClient();
-  const { market } = useVenueMarket(FUTURE_SYMBOL);
+  // Rates read as the currency per USD across the app, the inverse of the venue's USDC per base token.
+  const future = futureOfMarket(position.market);
+  const symbol = isFutureSymbol(position.market) ? position.market : null;
+  const isListed = symbol !== null;
+  const { market } = useVenueMarket(symbol);
+  const amount = (value: number) => (future ? formatBase(future, value) : `${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`);
+  const rate = (usdcPerBase: number) => (future ? formatRate(future, usdcPerBase) : (1 / usdcPerBase).toFixed(4));
+  const rateUnit = future ? `${future.code} per USD` : "per USD";
   const [isConfirming, setIsConfirming] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [message, setMessage] = useState<{ tone: "neutral" | "error"; text: string } | null>(null);
 
   const liquidation = health ? liquidationPrice(position, health) : null;
-  const plan = market && position.market === FUTURE_SYMBOL ? planClose(market, position.side, position.cngn) : null;
+  const plan = market && isListed ? planClose(market, position.side, position.base) : null;
   const closeProblem =
-    position.market !== FUTURE_SYMBOL ? "Close this on app.numofx.com" : plan === null ? "Loading the market" : typeof plan === "string" ? plan : null;
+    !isListed ? "Close this on app.numofx.com" : plan === null ? "Loading the market" : typeof plan === "string" ? plan : null;
   const isLong = position.side === "long";
 
   async function close() {
@@ -227,7 +231,7 @@ function PositionRow({ position, health, session }: { position: FuturePosition; 
       <div className={cn("space-y-3 sm:space-y-0", COLUMNS)}>
         <div className="min-w-0">
           <p className="flex items-center gap-2.5 font-mono text-[16px] font-semibold text-[#141414] dark:text-white">
-            {ngn(position.cngn)}
+            {amount(position.base)}
             <span
               className={cn(
                 "rounded-[5px] px-2 py-1 font-sans text-[11px] font-bold uppercase leading-none tracking-[0.12em] text-[#141414]",
@@ -243,11 +247,11 @@ function PositionRow({ position, health, session }: { position: FuturePosition; 
           </p>
         </div>
         <Cell label="Notional" value={usd(position.notionalUsdc)} />
-        <Cell label="Mark rate" value={rate(position.markPrice)} hint="cNGN per USDC" />
+        <Cell label="Mark rate" value={rate(position.markPrice)} hint={rateUnit} />
         <Cell
           label="Est. liquidation rate"
           value={liquidation === null ? "—" : rate(liquidation)}
-          hint={liquidation === null ? "No liquidation risk at this size" : "cNGN per USDC"}
+          hint={liquidation === null ? "No liquidation risk at this size" : rateUnit}
           muted={liquidation === null}
         />
         <Cell label="Unsettled P&L" value={usd(position.pendingVmUsdc)} hint="Settles at the next mark" muted={position.pendingVmUsdc === 0} />
@@ -269,7 +273,7 @@ function PositionRow({ position, health, session }: { position: FuturePosition; 
       {isConfirming && plan && typeof plan !== "string" ? (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#F3EFE9] px-5 py-4 dark:bg-white/5">
           <p className="text-[14px] text-[#141414] dark:text-white">
-            Close {ngn(position.cngn)} at about {rate(plan.expectedPrice)} cNGN per USDC.{" "}
+            Close {amount(position.base)} at about {rate(plan.expectedPrice)} {rateUnit}.{" "}
             <span className={MUTED}>Fee {usd(plan.feeUsdc)}.</span>
           </p>
           <div className="flex gap-2">

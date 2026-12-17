@@ -51,14 +51,14 @@ export async function GET(request: Request) {
       const contractSize = finite(listing?.future?.contract_size);
       const markPrice = finite(row.mark_price);
       if (!row.market || contracts === null || contracts === 0 || contractSize === null || markPrice === null) continue;
-      const cngn = Math.abs(contracts) * contractSize;
+      const base = Math.abs(contracts) * contractSize;
       futures.push({
         market: row.market,
         status: row.status ?? "trading",
         side: row.side === "short" || contracts < 0 ? "short" : "long",
         contracts: Math.abs(contracts),
-        cngn,
-        notionalUsdc: Math.abs(finite(row.notional_usdc) ?? cngn * markPrice),
+        base,
+        notionalUsdc: Math.abs(finite(row.notional_usdc) ?? base * markPrice),
         markPrice,
         markUpdatedAt: row.mark_updated_at ?? null,
         pendingVmUsdc: finite(row.pending_vm_usdc) ?? 0,

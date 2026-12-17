@@ -57,14 +57,16 @@ export function useTradingWallet() {
 }
 
 /** A market's order parameters and book. Null while loading or after a failed read. */
-export function useVenueMarket(symbol: VenueSymbol) {
+/** Null `symbol` reads nothing: a position on a series the app does not trade. */
+export function useVenueMarket(symbol: VenueSymbol | null) {
   const { data, isError, isPending } = useQuery({
     queryKey: ["venue-market", symbol],
     queryFn: async (): Promise<VenueMarket> => {
-      const response = await fetch(`/api/venue/market?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" });
+      const response = await fetch(`/api/venue/market?symbol=${encodeURIComponent(symbol as VenueSymbol)}`, { cache: "no-store" });
       if (!response.ok) throw new Error(`market responded ${response.status}`);
       return (await response.json()) as VenueMarket;
     },
+    enabled: symbol !== null,
     staleTime: 0,
     refetchInterval: MARKET_POLL_MS,
     retry: 1,

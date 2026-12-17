@@ -7,6 +7,7 @@ import { PANEL_CARD, PANEL_TRAY } from "@/components/dashboard/panel-styles";
 import { accountHoldings, WithTradeSession, type TradeSession } from "@/components/dashboard/trade-session";
 import { TransactionsEmpty } from "@/components/dashboard/transactions-empty";
 import { useTransactions } from "@/lib/hooks/useTrading";
+import { formatBase, futureByCode } from "@/lib/venue/futures";
 import type { Transaction, TransactionKind } from "@/lib/venue/transactions";
 
 const BASESCAN_TX_URL = "https://basescan.org/tx/";
@@ -16,7 +17,7 @@ const KINDS: Record<TransactionKind, { icon: ElementType; title: (tx: Transactio
   withdrawal: { icon: ArrowUpRight, title: (tx) => `Withdrew ${tx.cngn < 0 ? "cNGN" : "USDC"}` },
   buy: { icon: ArrowRightLeft, title: () => "Bought cNGN" },
   sell: { icon: ArrowRightLeft, title: () => "Sold cNGN" },
-  lock: { icon: Lock, title: () => "Locked rate" },
+  lock: { icon: Lock, title: (tx) => (tx.futureCode ? `Locked ${tx.futureCode} rate` : "Locked rate") },
   settlement: { icon: Activity, title: () => "Futures settlement" },
   other: { icon: Activity, title: () => "Other activity" },
 };
@@ -32,9 +33,8 @@ function amounts(tx: Transaction): [string, string | null] {
   const usdc = Math.abs(tx.usdc) >= 0.005 ? formatAmount(tx.usdc, "USDC") : null;
   const cngn = Math.abs(tx.cngn) >= 0.005 ? formatAmount(tx.cngn, "cNGN") : null;
   if (tx.kind === "lock") {
-    const side = tx.futureCngn > 0 ? "long" : "short";
-    const notional = Math.abs(tx.futureCngn).toLocaleString("en-US", { maximumFractionDigits: 0 });
-    return [`₦${notional} ${side}`, usdc];
+    const side = tx.futureBase > 0 ? "long" : "short";
+    return [`${formatBase(futureByCode(tx.futureCode ?? "NGN"), Math.abs(tx.futureBase))} ${side}`, usdc];
   }
   if (tx.kind === "buy") return [cngn ?? "", usdc];
   if (tx.kind === "sell") return [usdc ?? "", cngn];
