@@ -5,9 +5,7 @@
  * Margin rates are MarginEngine v2's futureMarginRequirements, read on chain 2026-12-16: market 1 (cNGN) IM 25% /
  * MM 15%, markets 2 and 3 (EURC, MXNB) IM 15% / MM 10%. /markets does not serve them.
  *
- * `lotUnits` is the book's lot in venue units (a thousandth of a contract), OnchainBook v3 markets(id).lotSize read
- * on chain 2026-12-17: 1e15 for cNGN and EURC, 1e17 (100 MXNB) for MXNB. A take that is not whole lots fills short
- * and reverts OB_BelowMinFill, so every size the app signs is a multiple of it.
+ * A book's lot is not here: /api/venue/market reads it from the market the series trades on (lib/venue/book-lot.ts).
  *
  * `series` are the dated futures listed on that currency, soonest first, each on its own book market: the month the
  * Lock rate dialog shows it under, its symbol on /markets, and its expiry (unix seconds, /markets expiry_timestamp).
@@ -16,7 +14,6 @@
 export const LOCK_FUTURES = [
   {
     code: "NGN",
-    lotUnits: 1,
     name: "Nigerian Naira",
     sign: "₦",
     base: "cNGN",
@@ -31,7 +28,6 @@ export const LOCK_FUTURES = [
   },
   {
     code: "MXN",
-    lotUnits: 100,
     name: "Mexican Peso",
     sign: "MX$",
     base: "MXNB",
@@ -50,7 +46,6 @@ export const LOCK_FUTURES = [
   },
   {
     code: "EUR",
-    lotUnits: 1,
     name: "Euro",
     sign: "€",
     base: "EURC",

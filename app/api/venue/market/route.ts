@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { getAddress, isAddress } from "viem";
 import { type BookDepth, depthToLevels } from "@/lib/venue/book-depth";
-import { futureOfSymbol, isFutureSymbol } from "@/lib/venue/futures";
+import { lotUnitsOf, readLotSize } from "@/lib/venue/book-lot";
+import { createBasePublicClient } from "@/lib/venue/config";
+import { isFutureSymbol } from "@/lib/venue/futures";
 import type { VenueMarket } from "@/lib/venue/market";
 
 export const dynamic = "force-dynamic";
 
 const MARKETS_API_URL = process.env.MARKETS_API_URL || "https://api.numofx.com";
 const TIMEOUT_MS = 4000;
+const chain = createBasePublicClient();
 
 interface Listing {
   market: string;
@@ -58,6 +61,9 @@ export async function GET(request: Request) {
     if (!(unitBase > 0) || !(contractSize > 0) || typeof lastTradeTime !== "number") {
       throw new Error(`${symbol} has no usable size`);
     }
+    // The lot of the market depth routes to, read on chain: a series can move to a market with another lot.
+    const book = getAddress(depth.book);
+    const lotUnits = lotUnitsOf(await readLotSize(chain, book, depth.market_id), BigInt(listing.amount_scale));
     const bandReadable = low > 0 && high > low;
     const fillBand = { low: bandReadable ? low : 0, high: bandReadable ? high : 0 };
 
@@ -75,11 +81,11 @@ export async function GET(request: Request) {
 
     const market: VenueMarket = {
       symbol,
-      book: getAddress(depth.book),
+      book,
       marketId: depth.market_id,
       amountScale: listing.amount_scale,
       unitBase,
-      lotUnits: futureOfSymbol(symbol)?.lotUnits ?? 1,
+      lotUnits,
       contractSize,
       takerFeeBps: listing.taker_fee_bps,
       fillBand,
