@@ -7,6 +7,7 @@ import { useUsdPerCngn } from "@/lib/hooks/useExchangeRate";
 import { useForwardBook } from "@/lib/hooks/useForwardRate";
 import { useWalletTokens, WALLET_DUST } from "@/lib/hooks/useWalletTokens";
 import { createBasePublicClient } from "@/lib/venue/config";
+import { futureByCode, openSeries } from "@/lib/venue/futures";
 import { EXCHANGE_TOKENS } from "@/lib/zeroex";
 
 export const ACCOUNTS = [
@@ -93,8 +94,11 @@ function Cards({ session }: { session: TradeSession | null }) {
   const walletTokens = useWalletTokens(walletAddress);
   const usdPerCngn = useUsdPerCngn();
   const mxnb = useWalletMxnb(walletAddress);
-  // USDC per MXNB: the MXNB future's index.
-  const usdPerMxnb = useForwardBook("MXNB-31DEC26").book?.indexPrice ?? null;
+  // USDC per MXNB: the index of the soonest MXNB series still open. Every MXNB series shares one index (MXN/USD),
+  // so this moves to the next series at expiry; past the last listed one it keeps that one.
+  const mxnSeries = futureByCode("MXN").series;
+  const indexSeries = openSeries(futureByCode("MXN"), Date.now())[0] ?? mxnSeries[mxnSeries.length - 1];
+  const usdPerMxnb = useForwardBook(indexSeries.symbol).book?.indexPrice ?? null;
 
   const accounts = ACCOUNTS.map(({ currency, name, symbol, balance, ...account }) => {
     const held = holdings === null || holdings === "none" ? null : currency === "USDC" ? holdings.usdc : holdings.cngn;
