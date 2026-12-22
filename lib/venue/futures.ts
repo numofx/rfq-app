@@ -2,8 +2,9 @@
  * The futures a rate can be locked on, one per currency, all on the v3 OnchainBook and margined in USDC. Prices on
  * chain are USDC per unit of the base token; the app shows rates the other way up, the currency per USD.
  *
- * Margin rates are MarginEngine v2's futureMarginRequirements, read on chain 2026-12-16: markets 1 and 4 (cNGN, v2 and
- * v3) IM 25% / MM 15%, markets 2 and 3 (EURC, MXNB) IM 15% / MM 10%. /markets does not serve them.
+ * Margin rates are MarginEngine v2's futureMarginRequirements, read on chain 2026-12-16: market 1 (cNGN) IM 25% /
+ * MM 15%, markets 2 and 3 (EURC, MXNB) IM 15% / MM 10%; market 4 (cNGN v3, set 2026-12-20) the same as market 1.
+ * /markets does not serve them.
  *
  * A book's lot is not here: /api/venue/market reads it from the market the series trades on (lib/venue/book-lot.ts).
  *
