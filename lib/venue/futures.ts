@@ -2,14 +2,15 @@
  * The futures a rate can be locked on, one per currency, all on the v3 OnchainBook and margined in USDC. Prices on
  * chain are USDC per unit of the base token; the app shows rates the other way up, the currency per USD.
  *
- * Margin rates are MarginEngine v2's futureMarginRequirements, read on chain 2026-12-16: market 1 (cNGN) IM 25% /
- * MM 15%, markets 2 and 3 (EURC, MXNB) IM 15% / MM 10%. /markets does not serve them.
+ * Margin rates are MarginEngine v2's futureMarginRequirements, read on chain 2026-12-16: markets 1 and 4 (cNGN, v2 and
+ * v3) IM 25% / MM 15%, markets 2 and 3 (EURC, MXNB) IM 15% / MM 10%. /markets does not serve them.
  *
  * A book's lot is not here: /api/venue/market reads it from the market the series trades on (lib/venue/book-lot.ts).
  *
  * `series` are the dated futures listed on that currency, soonest first, each on its own book market: the month the
- * Lock rate dialog shows it under, its symbol on /markets, and its expiry (unix seconds, /markets expiry_timestamp).
- * Every series of a currency shares its future asset, contract size, lot and margin.
+ * Lock rate dialog shows it under, its symbol on /markets, its expiry (unix seconds, /markets expiry_timestamp), and
+ * its FutureAsset (/markets asset_address), which names its transactions. Series of one currency can sit on different
+ * FutureAssets (cNGN: December on v2, March on v3); they share contract size, lot and margin.
  */
 export const LOCK_FUTURES = [
   {
@@ -17,8 +18,11 @@ export const LOCK_FUTURES = [
     name: "Nigerian Naira",
     sign: "₦",
     base: "cNGN",
-    series: [{ month: "Dec", symbol: "cNGN-31DEC26", expiresAt: 1798725600 }],
-    futureAsset: "0xcacee66ad41fd1472a47d7d5fe372ffbfac9aa75",
+    series: [
+      { month: "Dec", symbol: "cNGN-31DEC26", expiresAt: 1798725600, futureAsset: "0xcacee66ad41fd1472a47d7d5fe372ffbfac9aa75" },
+      // v3 future, listed 2026-12-22 on book market 6
+      { month: "Mar", symbol: "cNGN-31MAR27", expiresAt: 1806501600, futureAsset: "0xf3c43e126a007a735bf4ea190bdaad8709d8867b" },
+    ],
     contractSize: 1_000_000,
     initialMarginRate: 0.25,
     maintenanceMarginRate: 0.15,
@@ -32,11 +36,10 @@ export const LOCK_FUTURES = [
     sign: "MX$",
     base: "MXNB",
     series: [
-      { month: "Dec", symbol: "MXNB-31DEC26", expiresAt: 1798732800 },
+      { month: "Dec", symbol: "MXNB-31DEC26", expiresAt: 1798732800, futureAsset: "0x48c99ae6cb20af12ea676c4eb32147ac2429926e" },
       // Listed 2026-12-16, open on book market 4 since 2026-12-17
-      { month: "Mar", symbol: "MXNB-31MAR27", expiresAt: 1806508800 },
+      { month: "Mar", symbol: "MXNB-31MAR27", expiresAt: 1806508800, futureAsset: "0x48c99ae6cb20af12ea676c4eb32147ac2429926e" },
     ],
-    futureAsset: "0x48c99ae6cb20af12ea676c4eb32147ac2429926e",
     contractSize: 1_000,
     initialMarginRate: 0.15,
     maintenanceMarginRate: 0.1,
@@ -49,8 +52,7 @@ export const LOCK_FUTURES = [
     name: "Euro",
     sign: "€",
     base: "EURC",
-    series: [{ month: "Dec", symbol: "EURC-31DEC26", expiresAt: 1798729200 }],
-    futureAsset: "0xc350243c1d07ff598770ece12323799d2efbb227",
+    series: [{ month: "Dec", symbol: "EURC-31DEC26", expiresAt: 1798729200, futureAsset: "0xc350243c1d07ff598770ece12323799d2efbb227" }],
     contractSize: 1_000,
     initialMarginRate: 0.15,
     maintenanceMarginRate: 0.1,

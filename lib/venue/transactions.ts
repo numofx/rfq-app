@@ -14,9 +14,9 @@ const balanceAdjusted = parseAbiItem(
 );
 const TRANSFER_TOPIC = toEventSelector(parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)"));
 
-/** The future a FutureAsset (every series) belongs to; its ledger balance is the position in whole contracts (1e18 each). */
+/** The future a FutureAsset belongs to (any of its series'); its ledger balance is the position in whole contracts (1e18 each). */
 function futureOfAsset(asset: `0x${string}`): LockFuture | null {
-  return LOCK_FUTURES.find((future) => isAddressEqual(asset, future.futureAsset)) ?? null;
+  return LOCK_FUTURES.find((future) => future.series.some((series) => isAddressEqual(asset, series.futureAsset))) ?? null;
 }
 
 export type TransactionKind = "deposit" | "withdrawal" | "buy" | "sell" | "lock" | "settlement" | "other";
